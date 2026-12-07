@@ -1,0 +1,349 @@
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { ThreadPendingApproval } from "@t3tools/client-runtime/state/thread-requests";
+import {
+  isProviderNativeSubagentThread,
+  type EnvironmentId,
+  type ProjectId,
+  type ProviderApprovalOption,
+  type ProviderRequestKind,
+  type RuntimeRequestId,
+  type ThreadId,
+  type WorkflowRun,
+  type WorkflowRunsSnapshot,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import { msg } from "gt-react";
+
+import { m, type MessageResolver, type Unresolved } from "../../i18n/messages";
+import {
+  workflowInboxRows,
+  type WorkflowInboxAsk,
+  type WorkflowInboxRow,
+} from "../workflows/workflowInbox.logic";
+
+export type NeedsYouItemKind = "thread-approval" | "thread-user-input" | "workflow-question";
+
+export type NeedsYouSort = "oldest" | "newest";
+
+export interface NeedsYouFilter {
+  readonly text: string;
+  /** null for every kind. */
+  readonly kind: NeedsYouItemKind | null;
+  readonly sort: NeedsYouSort;
+}
+
+interface NeedsYouItemBase {
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
+  readonly waitingSince: string;
+  readonly disconnected: boolean;
+}
+
+export interface NeedsYouThreadApprovalItem extends NeedsYouItemBase {
+  readonly kind: "thread-approval";
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId;
+  readonly projectName: string | null;
+  readonly threadTitle: string;
+  readonly branch: string | null;
+  readonly requestId: RuntimeRequestId;
+  readonly requestKind: ProviderRequestKind;
+}
+
+export interface NeedsYouThreadUserInputItem extends NeedsYouItemBase {
+  readonly kind: "thread-user-input";
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId;
+  readonly projectName: string | null;
+  readonly threadTitle: string;
+  readonly branch: string | null;
+  readonly requestId: RuntimeRequestId;
+}
+
+export interface NeedsYouWorkflowQuestionItem extends NeedsYouItemBase {
+  readonly kind: "workflow-question";
+  readonly runId: string;
+  readonly run: WorkflowRun | null;
+  readonly ask: WorkflowInboxAsk;
+  readonly item: WorkflowInboxRow["item"];
+  readonly kindLabel: string;
+}
+
+export type NeedsYouItem =
+  | NeedsYouThreadApprovalItem
+  | NeedsYouThreadUserInputItem
+  | NeedsYouWorkflowQuestionItem;
+
+export type NeedsYouThreadItem = NeedsYouThreadApprovalItem | NeedsYouThreadUserInputItem;
+
+export type NeedsYouClosedReason = "archived" | "answered-elsewhere";
+
+export interface ThreadShellNeedsYouContext {
+  readonly projectName: string | null;
+  readonly environmentLabel: string;
+}
+
+function isApprovalRequestKind(kind: string): kind is ProviderRequestKind {
+  return (
+    kind === "command" ||
+    kind === "file-read" ||
+    kind === "file-change" ||
+    kind === "mcp-elicitation" ||
+    kind === "permission"
+  );
+}
+
+/**
+ * Derives the actionable Needs you item for a thread shell, or null when nothing on the thread
+ * waits on the user for an in-place decision.
+ */
+export function threadShellNeedsYouItem(
+  thread: EnvironmentThreadShell,
+  context: ThreadShellNeedsYouContext,
+): NeedsYouThreadItem | null {
+  if (thread.archivedAt !== null || thread.deletedAt !== null) return null;
+  if (isProviderNativeSubagentThread(thread.source)) return null;
+  const pending = thread.source.pendingRuntimeRequest;
+  if (pending === null) return null;
+
+  const disconnected = thread.connectionPhase !== "connected";
+  const waitingSince = DateTime.formatIso(pending.createdAt);
+
+  if (pending.kind === "user_input") {
+    // Secret and link cards have no in-place question choices; coordinator agents answer child questions.
+    if (pending.userOnly === true) return null;
+    if (thread.lineage.relationshipToParent === "subagent") return null;
+    return {
+      kind: "thread-user-input",
+      key: `thread-input:${JSON.stringify([thread.environmentId, thread.id, pending.id])}`,
+      environmentId: thread.environmentId,
+      environmentLabel: context.environmentLabel,
+      threadId: thread.id,
+      projectId: thread.projectId,
+      projectName: context.projectName,
+      threadTitle: thread.title,
+      branch: thread.branch,
+      requestId: pending.id,
+      waitingSince,
+      disconnected,
+    };
+  }
+
+  if (!isApprovalRequestKind(pending.kind)) return null;
+  return {
+    kind: "thread-approval",
+    key: `thread-approval:${JSON.stringify([thread.environmentId, thread.id, pending.id])}`,
+    environmentId: thread.environmentId,
+    environmentLabel: context.environmentLabel,
+    threadId: thread.id,
+    projectId: thread.projectId,
+    projectName: context.projectName,
+    threadTitle: thread.title,
+    branch: thread.branch,
+    requestId: pending.id,
+    requestKind: pending.kind,
+    waitingSince,
+    disconnected,
+  };
+}
+
+export function workflowSnapshotNeedsYouItems(input: {
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
+  readonly snapshot: WorkflowRunsSnapshot;
+  readonly disconnected: boolean;
+  readonly resolve?: MessageResolver;
+}): ReadonlyArray<NeedsYouWorkflowQuestionItem> {
+  const resolve = input.resolve ?? m;
+  const kindLabels = new Map(
+    input.snapshot.workflows.flatMap((workflow) =>
+      (workflow.asks ?? []).map(({ kind, label }) => [kind, label] as const),
+    ),
+  );
+  const fallbackKind = resolve(msg({ context: "workflow questions that have no kind" })`Other`);
+  return workflowInboxRows(input.snapshot).flatMap((row) => {
+    if (row.ask === null) return [];
+    return [
+      {
+        kind: "workflow-question" as const,
+        key: `workflow:${JSON.stringify([input.environmentId, row.ask.key])}`,
+        environmentId: input.environmentId,
+        environmentLabel: input.environmentLabel,
+        runId: row.runId,
+        run: row.run,
+        ask: row.ask,
+        item: row.item,
+        kindLabel: kindLabels.get(row.ask.kind) ?? fallbackKind,
+        waitingSince: row.ask.question.askedAt,
+        disconnected: input.disconnected,
+      },
+    ];
+  });
+}
+
+export function needsYouItemTitle(item: NeedsYouItem): string {
+  if (item.kind === "workflow-question") {
+    return item.run?.title ?? item.ask.view.title;
+  }
+  return item.threadTitle;
+}
+
+function matchesNeedsYouText(item: NeedsYouItem, text: string): boolean {
+  const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return true;
+  const fields =
+    item.kind === "workflow-question"
+      ? [
+          item.ask.view.title,
+          item.run?.title ?? "",
+          item.run?.workflow ?? "",
+          item.kindLabel,
+          item.environmentLabel,
+          ...(item.run?.tags ?? []),
+        ]
+      : [
+          item.threadTitle,
+          item.projectName ?? "",
+          item.branch ?? "",
+          item.environmentLabel,
+          item.kind === "thread-approval" ? `approval ${item.requestKind}` : "question input",
+        ];
+  const haystack = fields.join(" ").toLowerCase();
+  return words.every((word) => haystack.includes(word));
+}
+
+/**
+ * The active queue as shown: open items minus anything already answered this session, filtered
+ * and ordered by waiting time.
+ */
+export function needsYouQueue(
+  open: ReadonlyArray<NeedsYouItem>,
+  answeredKeys: ReadonlySet<string>,
+  filter: NeedsYouFilter,
+): ReadonlyArray<NeedsYouItem> {
+  const direction = filter.sort === "oldest" ? 1 : -1;
+  return open
+    .filter(
+      (item) =>
+        !answeredKeys.has(item.key) &&
+        (filter.kind === null || item.kind === filter.kind) &&
+        matchesNeedsYouText(item, filter.text),
+    )
+    .toSorted(
+      (left, right) =>
+        direction * left.waitingSince.localeCompare(right.waitingSince) ||
+        left.key.localeCompare(right.key),
+    );
+}
+
+/**
+ * Where selection moves once `fromKey` leaves the queue: the next item after it, else the nearest
+ * before it, else null when the queue is clear.
+ */
+export function needsYouNext(queue: ReadonlyArray<NeedsYouItem>, fromKey: string): string | null {
+  const at = queue.findIndex((item) => item.key === fromKey);
+  if (at === -1) return queue[0]?.key ?? null;
+  const after = queue[at + 1];
+  if (after !== undefined) return after.key;
+  return queue[at - 1]?.key ?? null;
+}
+
+/** Steps `1` or `-1` from `fromKey`, staying clamped at either end. */
+export function needsYouStep(
+  queue: ReadonlyArray<NeedsYouItem>,
+  fromKey: string | null,
+  step: 1 | -1,
+): string | null {
+  if (queue.length === 0) return null;
+  const at = fromKey === null ? -1 : queue.findIndex((item) => item.key === fromKey);
+  if (at === -1) return (step === 1 ? queue[0] : queue.at(-1))?.key ?? null;
+  const next = Math.min(queue.length - 1, Math.max(0, at + step));
+  return queue[next]?.key ?? null;
+}
+
+export function resolvePickedClosedReason(
+  picked: NeedsYouItem,
+  threadShellByKey: ReadonlyMap<string, EnvironmentThreadShell>,
+  options?: {
+    readonly environmentConnected?: boolean;
+    readonly detailArchived?: boolean;
+  },
+): NeedsYouClosedReason {
+  if (picked.kind === "workflow-question") return "answered-elsewhere";
+  if (options?.detailArchived) return "archived";
+  const shell = threadShellByKey.get(
+    scopedThreadKey(scopeThreadRef(picked.environmentId, picked.threadId)),
+  );
+  if (shell === undefined) {
+    // Active shells omit archived and deleted threads; disappearing on a connected server means archived/removed.
+    return options?.environmentConnected === false ? "answered-elsewhere" : "archived";
+  }
+  if (shell.archivedAt !== null || shell.deletedAt !== null) {
+    return "archived";
+  }
+  return "answered-elsewhere";
+}
+
+const DEFAULT_INBOX_APPROVAL_OPTIONS = [
+  {
+    decision: "accept",
+    label: msg({ context: "verb, response to an approval request" })`Approve`,
+  },
+  {
+    decision: "decline",
+    label: msg({ context: "verb, response to an approval request" })`Decline`,
+  },
+  { decision: "acceptForSession", label: msg("Always allow this session") },
+  {
+    decision: "cancel",
+    label: msg({ context: "verb, response to an approval request" })`Cancel`,
+  },
+] satisfies ReadonlyArray<Unresolved<ProviderApprovalOption>>;
+
+const APPROVAL_DECISION_ORDER: Readonly<Record<ProviderApprovalOption["decision"], number>> = {
+  accept: 0,
+  decline: 1,
+  acceptForSession: 2,
+  acceptAlways: 3,
+  cancel: 4,
+};
+
+/**
+ * Approval options ordered so 1 is Approve and 2 is Decline, followed by session/always/cancel.
+ * Provider options keep their server-authored labels; defaults are translated.
+ */
+export function approvalOptionsForInbox(
+  approval: Pick<ThreadPendingApproval, "options">,
+  resolve: MessageResolver = m,
+): ReadonlyArray<ProviderApprovalOption> {
+  if (approval.options === undefined) {
+    return DEFAULT_INBOX_APPROVAL_OPTIONS.map((option) => ({
+      ...option,
+      label: resolve(option.label),
+    }));
+  }
+  return [...approval.options].toSorted(
+    (left, right) =>
+      APPROVAL_DECISION_ORDER[left.decision] - APPROVAL_DECISION_ORDER[right.decision],
+  );
+}
+
+export function approvalRequestKindLabel(
+  kind: ProviderRequestKind,
+  resolve: MessageResolver = m,
+): string {
+  switch (kind) {
+    case "command":
+      return resolve(msg("Command approval"));
+    case "file-read":
+      return resolve(msg("File read approval"));
+    case "file-change":
+      return resolve(msg("File change approval"));
+    case "mcp-elicitation":
+      return resolve(msg("MCP approval"));
+    case "permission":
+      return resolve(msg("Permission approval"));
+  }
+}
