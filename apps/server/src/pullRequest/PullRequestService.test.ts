@@ -326,6 +326,12 @@ it.effect(
         ],
         resolveRepositoryIdentity: (cwd) => Effect.succeed(identities[cwd] ?? null),
       });
+      const checkout = (yield* service.projectCheckouts("p1" as ProjectId))({
+        host: "github.com",
+        repository: "acme/api",
+        number: 7,
+      });
+      assert.strictEqual(checkout?.workspaceRoot, "/ws/api");
       const result = yield* service.list({ state: "open", projectIds: ["p1" as ProjectId] });
       assert.deepStrictEqual(
         result.entries
@@ -357,6 +363,94 @@ it.effect(
       // A pull request named by number alone has no one repository to default to.
       assert.notExists((yield* service.addressedProject("p1" as ProjectId))?.repositoryIdentity);
     }),
+);
+
+it.effect("keeps a walled project's pull requests in its own checkouts, whoever asks", () =>
+  Effect.gen(function* () {
+    const calls: Array<string> = [];
+    const record =
+      <A>(operation: string, value: A) =>
+      ({ cwd }: { readonly cwd: string }) =>
+        Effect.sync(() => {
+          calls.push(`${operation} ${cwd}`);
+          return value;
+        });
+    const failing = { name: "Test", status: "failure" as const, description: null, url: null };
+    const service = yield* makeService({
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        projectSettingsOverrides: { ["a" as ProjectId]: { agentWall: true } },
+      },
+      projects: [
+        project({ id: "a", title: "a", workspaceRoot: "/a", repository: "acme/a" }),
+        // A shell whose identity is only read from its checkout, as before its first sync.
+        project({ id: "b", title: "b", workspaceRoot: "/b" }),
+      ],
+      resolveRepositoryIdentity: (cwd) =>
+        Effect.succeed(
+          cwd === "/b"
+            ? project({ id: "b", title: "b", workspaceRoot: "/b", repository: "acme/b" })
+                .repositoryIdentity!
+            : null,
+        ),
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: record("read", hostedChangeRequest("Body")),
+          getChangeRequestSummary: record("summary", changeRequest(5, "2026-07-02T00:00:00Z")),
+          updateChangeRequest: record("update", undefined),
+          comment: record("comment", undefined),
+          runAction: record("merge", undefined),
+          getChangeRequestChecks: record("checks", { state: "open", checks: [failing] }),
+          getCheckLogs: (input) =>
+            record(
+              "logs",
+              input.checks.map((check) => ({
+                ...check,
+                log: "boom",
+                truncated: false,
+                detail: null,
+              })),
+            )(input),
+          rerunChecks: (input) =>
+            record(
+              "rerun",
+              input.checks.map((check) => ({ ...check, rerun: true, detail: null })),
+            )(input),
+        }),
+      ],
+    });
+    const intoB = {
+      projectId: "a" as ProjectId,
+      host: "github.com",
+      repository: "acme/b",
+      number: 5,
+    };
+    const refused = yield* Effect.forEach(
+      [
+        service.detail(intoB),
+        service.summary(intoB),
+        service.update({ ...intoB, title: "Retitled" }),
+        service.comment({ ...intoB, body: "Hello" }),
+        service.runAction({ ...intoB, action: "merge" }),
+        service.checkLogs({ ...intoB, tailLines: 50 }),
+        service.rerunChecks(intoB),
+      ],
+      (call) => Effect.flip(call),
+    );
+    assert.deepStrictEqual(calls, []);
+    for (const error of refused) assert.include(error.message, "This project is walled");
+    assert.isUndefined((yield* service.projectCheckouts(intoB.projectId))(intoB));
+
+    yield* service.detail({ ...intoB, repository: "acme/a" });
+    // A project without a wall still reaches another project's repository through its checkout.
+    yield* service.detail({
+      projectId: "b" as ProjectId,
+      host: "github.com",
+      repository: "acme/a",
+      number: 6,
+    });
+    assert.deepStrictEqual(calls, ["read /a", "read /a"]);
+  }),
 );
 
 it.effect("lists GitHub Enterprise PRs for a stored unknown repository after host discovery", () =>

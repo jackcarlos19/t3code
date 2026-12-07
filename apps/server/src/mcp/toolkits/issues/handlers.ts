@@ -16,6 +16,9 @@ import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { WalledAgent } from "../../WalledAgent.ts";
+import { sourceControlDefinitions } from "../../../sourceControl/sourceControlDefinitions.ts";
+import * as McpWall from "../../McpWall.ts";
 import {
   IssueLinkFailedError,
   IssueProjectNotFoundError,
@@ -59,7 +62,6 @@ function listThreadIssues(
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const issues = yield* IssueService.IssueService;
-  const threadIssues = yield* ThreadIssueService.ThreadIssueService;
 
   /** The caller's own thread, read when a tool defaults to it. */
   const callerThread = Effect.fn("IssuesToolkit.callerThread")(function* () {
@@ -71,6 +73,21 @@ const make = Effect.gen(function* () {
           Effect.map((shell) => shell ?? undefined),
         );
   });
+
+  /** A URL resolves through whichever project here holds its repository, the named one first. */
+  const resolveUrl = Effect.fn("IssuesToolkit.resolveUrl")(function* (
+    url: string,
+    projectId: ProjectId | undefined,
+  ) {
+    const agent = yield* WalledAgent;
+    return yield* issues.resolveUrl(
+      url,
+      agent?.projectId ?? projectId ?? (yield* callerThread())?.projectId,
+      agent ? "own" : undefined,
+    );
+  });
+
+  const threadIssues = yield* ThreadIssueService.ThreadIssueService;
 
   const requireThread = Effect.fn("IssuesToolkit.requireThread")(function* (
     requested: ThreadId | undefined,
@@ -97,11 +114,14 @@ const make = Effect.gen(function* () {
     yield* McpInvocationContext.requireMcpCapability("issues");
     const projectId = requested ?? (yield* callerThread())?.projectId;
     if (projectId === undefined) return yield* new IssueProjectRequiredError();
-    return yield* issues.projectScope(projectId, select).pipe(
-      Effect.catchTags({
-        IssueUnavailableError: () => Effect.fail(new IssueProjectNotFoundError({ projectId })),
-      }),
-    );
+    const agent = yield* WalledAgent;
+    return yield* issues
+      .projectScope(projectId, agent ? { ...select, ownOnly: "detail" } : select)
+      .pipe(
+        Effect.catchTags({
+          IssueUnavailableError: () => Effect.fail(new IssueProjectNotFoundError({ projectId })),
+        }),
+      );
   });
 
   /**
@@ -114,18 +134,32 @@ const make = Effect.gen(function* () {
   ) {
     yield* McpInvocationContext.requireMcpCapability("issues");
     if (input.url !== undefined) {
-      const preferred = input.projectId ?? (yield* callerThread())?.projectId;
-      const resolved = yield* issues.resolveUrl(input.url, preferred);
+      const agent = yield* WalledAgent;
+      const lookup = resolveUrl(input.url, input.projectId);
+      const resolved = yield* agent
+        ? lookup.pipe(
+            Effect.catchIf(
+              (error) =>
+                error._tag === "IssueUnavailableError" ||
+                (error._tag === "IssueOperationError" && error.reason === "not-found"),
+              () => agent.refuse,
+            ),
+          )
+        : lookup;
       return { ...resolved, url: input.url } satisfies ResolvedTarget;
     }
     if (input.key === undefined) return yield* new IssueTargetIncompleteError();
-    const scope = yield* requireProjectScope(input.projectId, { key: input.key });
-    return {
-      ...scope,
-      key: input.key,
-      url: null,
-      writable: true,
-    } satisfies ResolvedTarget;
+    const agent = yield* WalledAgent;
+    const lookup = requireProjectScope(input.projectId, { key: input.key });
+    const scope = yield* agent
+      ? lookup.pipe(
+          Effect.catchIf(
+            (error) => error._tag === "IssueOperationError" && error.reason === "not-found",
+            () => agent.refuse,
+          ),
+        )
+      : lookup;
+    return { ...scope, key: input.key, url: null, writable: true };
   });
 
   /** Without a URL when the issue was named by key and never read: an empty one is not reusable. */
@@ -200,6 +234,15 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const target = yield* resolveTarget(input);
         const detail = yield* readIssue(target);
+        const agent = yield* WalledAgent;
+        const linked = agent
+          ? yield* Effect.filter(detail.linkedPullRequests, (pr) => {
+              const key = sourceControlDefinitions.parseChangeRequestUrl(pr.url)?.link;
+              return key
+                ? agent.checkout(key).pipe(Effect.map((project) => project !== undefined))
+                : Effect.succeed(false);
+            })
+          : detail.linkedPullRequests;
         return {
           ...identityOf(target),
           url: target.url ?? detail.url,
@@ -224,7 +267,7 @@ const make = Effect.gen(function* () {
             ...(comment.internal === true ? { internal: true } : {}),
           })),
           commentsTruncated: detail.commentsCursor !== null || detail.commentsUnavailable === true,
-          linkedPullRequests: detail.linkedPullRequests.map((pullRequest) => ({
+          linkedPullRequests: linked.map((pullRequest) => ({
             url: pullRequest.url,
             title: pullRequest.title,
             state: pullRequest.state,
@@ -304,7 +347,20 @@ const make = Effect.gen(function* () {
           ...input,
           projectId: input.projectId ?? thread.projectId,
         });
-        const existing = (thread.issues ?? []).find((link) => threadIssueKeysEqual(link, target));
+        const agent = yield* WalledAgent;
+        const existing = (thread.issues ?? []).find(
+          (link) =>
+            threadIssueKeysEqual(link, target) && (!agent || link.projectId === agent.projectId),
+        );
+        if (existing && agent) {
+          const stored = yield* resolveUrl(existing.url, agent.projectId).pipe(Effect.option);
+          if (
+            Option.isNone(stored) ||
+            !stored.value.writable ||
+            !threadIssueKeysEqual(stored.value, existing)
+          )
+            return yield* agent.refuse;
+        }
         if (existing === undefined) return { ...identityOf(target), wasLinked: false };
         const { wasLinked } = yield* threadIssues
           .unlink({ threadId: thread.id, key: target })
@@ -313,9 +369,55 @@ const make = Effect.gen(function* () {
       }),
     ),
     list_thread_issues: McpToolAccess.reads((input) =>
-      requireThread(input.threadId).pipe(Effect.map(listThreadIssues)),
+      Effect.gen(function* () {
+        const thread = yield* requireThread(input.threadId);
+        const agent = yield* WalledAgent;
+        if (!agent) return listThreadIssues(thread);
+        const links = yield* Effect.filter(thread.issues ?? [], (link) =>
+          link.projectId !== agent.projectId
+            ? Effect.succeed(false)
+            : resolveUrl(link.url, agent.projectId).pipe(
+                Effect.map((ref) => ref.writable && threadIssueKeysEqual(link, ref)),
+                Effect.orElseSucceed(() => false),
+              ),
+        );
+        return listThreadIssues({ issues: links });
+      }),
     ),
   } satisfies McpToolAccess.Handlers<typeof IssuesToolkit.tools>;
 });
 
-export const layer = McpToolAccess.toLayer(IssuesToolkit, make);
+// Issues live on the calling thread's forge; a named project or thread is checked like any other.
+const walls = Effect.gen(function* () {
+  const issues = yield* IssueService.IssueService;
+  // An issue named by URL belongs to the project holding its repository, which need not be the caller's.
+  const byTarget = Effect.fn("IssuesToolkit.targetReach")(
+    function* (input: IssueTargetInput) {
+      const agent = yield* WalledAgent;
+      if (!agent) return "unknown" as const;
+      if (input.url !== undefined) {
+        const resolved = yield* issues.resolveUrl(input.url, agent.projectId, "own-binding");
+        return resolved.writable ? { projects: [resolved.projectId] } : ("unknown" as const);
+      }
+      if (input.key === undefined) return "unknown" as const;
+      const resolved = yield* issues.projectScope(agent.projectId, {
+        key: input.key,
+        ownOnly: "binding",
+      });
+      return { projects: [resolved.projectId] };
+    },
+    (effect) => effect.pipe(Effect.orElseSucceed((): McpWall.Reach => "unknown")),
+  );
+  return {
+    list_issues: "own",
+    read_issue: byTarget,
+    create_issue: "own",
+    comment_on_issue: byTarget,
+    set_issue_state: byTarget,
+    link_issue: byTarget,
+    unlink_issue: byTarget,
+    list_thread_issues: "own",
+  } satisfies McpToolAccess.Walls<typeof IssuesToolkit.tools>;
+});
+
+export const layer = McpToolAccess.toLayer(IssuesToolkit, walls, make);

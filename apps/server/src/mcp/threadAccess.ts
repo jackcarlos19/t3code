@@ -59,7 +59,7 @@ const suggestedThreadId = (threadId: ThreadId) => {
 const attachedThreadContextPrefix = "thread_";
 
 // A pasted link (bare, Markdown, or hosted) names its thread; only this environment's can be read here.
-const candidateThreadIds = (threadId: ThreadId, environmentId: EnvironmentId) => {
+export const candidateThreadIds = (threadId: ThreadId, environmentId: EnvironmentId) => {
   if (!hasThreadLinks(threadId)) {
     const ids = [threadId];
     if (

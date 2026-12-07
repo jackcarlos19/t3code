@@ -228,7 +228,21 @@ const withSavedProjectSettingsAfterCreate = withSavedProjectSettings.pipe(
   Effect.orElseSucceed(() => (project: ProjectRecord) => project),
 );
 
-export const layer = McpToolAccess.toLayer(ProjectToolkit, {
+const walls = {
+  // A scratch thread works outside every project.
+  t3_thread_launch: ({ scratch }) => (scratch === true ? "beyond" : "own"),
+  // Brings in a thread from another machine.
+  t3_thread_import: "beyond",
+  t3_project_list: "beyond",
+  t3_project_read: "own",
+  t3_project_create: "beyond",
+  t3_project_update: "own",
+  // Deleting a project also takes down its wall.
+  t3_project_delete: "beyond",
+  t3_project_clone: "beyond",
+} satisfies McpToolAccess.Walls<typeof ProjectToolkit.tools>;
+
+export const layer = McpToolAccess.toLayer(ProjectToolkit, walls, {
   t3_thread_launch: McpToolAccess.startsThreads(
     (input) => input,
     (input, { runtimeMode, interactionMode, linkOrigin }) =>

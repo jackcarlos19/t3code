@@ -1,3 +1,4 @@
+import * as WallPullRequests from "../../../pullRequest/PullRequestService.ts";
 import {
   EnvironmentId,
   IssueTrackerKind,
@@ -148,10 +149,12 @@ const projectLayer = Layer.mock(ProjectService.ProjectService)({
 const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
   issues: ReadonlyArray<ThreadIssueLink> = [],
   issueLayer?: Layer.Layer<IssueService.IssueService>,
+  walled = false,
 ) {
   const links = yield* Ref.make<ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>>([]);
   const layerDependencies = Layer.mergeAll(
     projectLayer,
+    Layer.mock(WallPullRequests.PullRequestService)({}),
     Layer.mock(Orchestrator.OrchestratorV2)({
       getThreadShell: (id) => Effect.succeed(id === THREAD_ID ? makeThread(issues) : null),
     }),
@@ -188,6 +191,11 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
   const toolkit = yield* IssuesToolkit.pipe(
     Effect.provide(
       McpToolAccess.HandlersLayer.layer(IssuesHandlers.layer).pipe(
+        Layer.provide(
+          walled
+            ? McpToolAccessTestkit.layerWalled(PROJECT_ID, { [THREAD_ID]: PROJECT_ID })
+            : McpToolAccessTestkit.layerNoWalls,
+        ),
         Layer.provide(layerDependencies),
       ),
     ),
@@ -210,6 +218,46 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
 });
 
 describe("issue toolkit handlers", () => {
+  it.effect("keeps a walled agent from another project's issues named by URL", () =>
+    Effect.gen(function* () {
+      const touched: Array<string> = [];
+      const inOther = (url: string) => url.includes("/other/repo/");
+      const harness = yield* makeHarness(
+        [],
+        Layer.mock(IssueService.IssueService)({
+          resolveUrl: (url) =>
+            Effect.succeed({
+              projectId: inOther(url) ? ProjectId.make("project-2") : PROJECT_ID,
+              tracker: GITHUB,
+              host: "github.com",
+              scope: inOther(url) ? "other/repo" : "t3tools/t3code",
+              key: url.split("/").at(-1)!,
+              writable: true,
+            }),
+          detail: () => Effect.sync(() => touched.push("detail")).pipe(Effect.as(detail)),
+          comment: () => Effect.sync(() => touched.push("comment")),
+          setState: () => Effect.sync(() => touched.push("setState")),
+          linkMetadata: () => Effect.sync(() => touched.push("link")).pipe(Effect.as(detail)),
+        }),
+        true,
+      );
+      const url = "https://github.com/other/repo/issues/9";
+      const refusals = [
+        yield* harness.call("read_issue", { url }).pipe(Effect.flip),
+        yield* harness.call("comment_on_issue", { url, body: "hi" }).pipe(Effect.flip),
+        yield* harness.call("set_issue_state", { url, state: "closed" }).pipe(Effect.flip),
+        yield* harness.call("link_issue", { url }).pipe(Effect.flip),
+        yield* harness.call("unlink_issue", { url }).pipe(Effect.flip),
+      ];
+      for (const refusal of refusals) expect(refusal.message).toContain("This project is walled");
+      expect(touched).toEqual([]);
+      expect(yield* Ref.get(harness.links)).toEqual([]);
+
+      yield* harness.call("read_issue", { url: "https://github.com/t3tools/t3code/issues/3" });
+      expect(touched).toEqual(["detail"]);
+    }),
+  );
+
   it.effect("returns a Linear issue by URL with one issue read left before the rate limit", () =>
     Effect.gen(function* () {
       const tracker = IssueTrackerKind.make("linear");
@@ -270,12 +318,69 @@ describe("issue toolkit handlers", () => {
           ),
         ),
       );
-      const harness = yield* makeHarness([], issueLayer);
+      const harness = yield* makeHarness([], issueLayer, true);
       const result = yield* harness.call("read_issue", { url }).pipe(Effect.result);
       expect(result).toMatchObject({
         _tag: "Success",
         success: { url, displayKey: "ENG-7", title: "Seven", body: "Repro steps" },
       });
+    }),
+  );
+
+  it.effect("rejects unbound team keys and URLs before reading the tracker", () =>
+    Effect.gen(function* () {
+      const tracker = IssueTrackerKind.make("linear");
+      const host = "linear.app";
+      const reads: string[] = [];
+      const linear: StandaloneIssueTrackerApi = {
+        kind: tracker,
+        capabilities: detail.capabilities,
+        standalone: {
+          tracker,
+          displayName: "Linear",
+          host,
+          scopeNoun: "team",
+          credential: { label: "Token", helpUrl: null },
+        },
+        parseIssueUrl: () => ({ host, workspace: "example", scope: "OPS", key: "OPS-1" }),
+        probeCredential: () => Effect.succeed({ account: "test", scopes: [] }),
+        getViewer: () => Effect.succeed("test"),
+        listIssues: () => Effect.succeed({ items: [], nextCursor: null }),
+        getComments: () => Effect.succeed({ comments: [], nextCursor: null }),
+        getIssue: ({ key }) =>
+          Effect.sync(() => {
+            reads.push(key);
+            return { ...detail, reactions: [], key, url: "https://linear.app/example/issue/OPS-1" };
+          }),
+      };
+      const service = IssueService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            projectLayer,
+            Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
+            Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
+              list: () => Effect.succeed(new Map([[PROJECT_ID, { tracker, scope: "ENG" }]])),
+            }),
+            Layer.succeed(
+              IssueTrackerRegistry.IssueTrackerRegistry,
+              IssueTrackerRegistry.fromTrackers([linear]),
+            ),
+          ),
+        ),
+      );
+      const harness = yield* makeHarness([], service, true);
+      const results = yield* Effect.all([
+        harness.call("read_issue", { key: "OPS-1" }).pipe(Effect.result),
+        harness
+          .call("read_issue", { url: "https://linear.app/example/issue/OPS-1" })
+          .pipe(Effect.result),
+      ]);
+      expect(reads).toEqual([]);
+      for (const result of results)
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { message: expect.stringContaining("walled") },
+        });
     }),
   );
 
@@ -439,20 +544,20 @@ describe("issue toolkit handlers", () => {
 
   it.effect("lists linked issues from the thread shell as they were named when linked", () =>
     Effect.gen(function* () {
-      const harness = yield* makeHarness([
-        {
-          tracker: GITHUB,
-          host: "github.com",
-          scope: "t3tools/t3code",
-          key: "7",
-          projectId: PROJECT_ID,
-          url: detail.url,
-          source: "manual",
-          linkedAt: "2026-08-10T00:00:00.000Z",
-          displayKey: "#7",
-          title: "Seven",
-        },
-      ]);
+      const own: ThreadIssueLink = {
+        tracker: GITHUB,
+        host: "github.com",
+        scope: "t3tools/t3code",
+        key: "7",
+        projectId: PROJECT_ID,
+        url: detail.url,
+        source: "manual",
+        linkedAt: "2026-08-10T00:00:00.000Z",
+        displayKey: "#7",
+        title: "Seven",
+      };
+      const other = { ...own, projectId: ProjectId.make("other") };
+      const harness = yield* makeHarness([own, other], undefined, true);
       const result = yield* harness.call("list_thread_issues", {});
       expect(result.issues).toMatchObject([{ key: "7", title: "Seven", displayKey: "#7" }]);
       const unlinked = yield* harness.call("unlink_issue", { url: detail.url });

@@ -75,6 +75,7 @@ it.effect.each([
     const toolkit = yield* PreviewControlsToolkit.pipe(
       Effect.provide(
         McpToolAccess.HandlersLayer.layer(PreviewControlsHandlers.layer).pipe(
+          Layer.provide(McpToolAccessTestkit.layerNoWalls),
           Layer.provide(layerDependencies),
         ),
       ),

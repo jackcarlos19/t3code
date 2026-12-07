@@ -32,6 +32,8 @@ import {
   callerLinkOrigin,
 } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import { WalledAgent } from "./WalledAgent.ts";
+import * as McpWall from "./McpWall.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import {
   assertBroadestAccess,
@@ -449,6 +451,41 @@ const THREAD_ONLY = new Set<unknown>([
 ]);
 
 /**
+ * How far a tool's calls reach for walled projects (`McpWall.Reach`), or how to read it from a
+ * call. `toLayer` requires one for every tool, so a new tool cannot skip the wall.
+ */
+export type Wall<P> =
+  | McpWall.Reach
+  | ((
+      params: P,
+      scope: McpInvocationContext.McpInvocationScope,
+    ) => McpWall.Reach | Effect.Effect<McpWall.Reach, OrchestratorMcpFailure>);
+
+export type Walls<Tools extends Record<string, Tool.Any>> = {
+  readonly [Name in keyof Tools]: Wall<Tool.Parameters<Tools[Name]>>;
+};
+
+/** A call bound for another environment leaves this project, whatever the tool's own reach. */
+const reachOf = (
+  tool: Tool.Any,
+  wall: Wall<unknown> | undefined,
+  params: unknown,
+  scope: McpInvocationContext.McpInvocationScope,
+): Effect.Effect<McpWall.Reach, OrchestratorMcpFailure> => {
+  if (wall === undefined) return Effect.succeed("beyond");
+  if (
+    takesLinkedEnvironment(tool) &&
+    Predicate.hasProperty(params, "environmentId") &&
+    PeerForwarding.remoteTarget(scope, params.environmentId as EnvironmentId | undefined) !==
+      undefined
+  )
+    return Effect.succeed("beyond");
+  if (typeof wall !== "function") return Effect.succeed(wall);
+  const reach = wall(params, scope);
+  return Effect.isEffect(reach) ? reach : Effect.succeed(reach);
+};
+
+/**
  * Every tool that takes a linked environment runs there the same way: its
  * declaration checks the caller here, and the same call goes to the other
  * environment, which checks the rest. The handler here never sees
@@ -458,9 +495,11 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
   toolkit: Toolkit.Toolkit<Tools>,
   declarations: Handlers<Tools>,
   checked: Toolkit.HandlersFrom<Tools>,
+  walls: Walls<Tools>,
 ) {
   // Optional so toolkits that never leave this environment build without it.
   const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
+  const wall = yield* McpWall.McpWall;
   const handlers: Record<string, unknown> = { ...checked };
   for (const [name, declaration] of Object.entries<Declaration<unknown>>(declarations)) {
     const tool = toolkit.tools[name];
@@ -499,12 +538,27 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         return forwarded === undefined ? result : yield* forwarded(params, target, result);
       });
   }
-  // The MCP result of a declared failure is its message, so its code is noted here for analytics.
+  // Every call passes the wall before its handler or a linked environment sees it. The MCP
+  // result of a declared failure is its message, so its code is noted here for analytics.
   for (const [name, handle] of Object.entries(handlers)) {
+    const tool = toolkit.tools[name];
+    const toolWall = (walls as Record<string, Wall<unknown> | undefined>)[name];
     handlers[name] = (params: unknown) =>
-      (handle as (params: unknown) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>)(
-        params,
-      ).pipe(
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const access = yield* wall.check(
+          scope,
+          name,
+          tool === undefined ? Effect.succeed("beyond") : reachOf(tool, toolWall, params, scope),
+          params,
+        );
+        return yield* (
+          handle as (params: unknown) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>
+        )(params).pipe(
+          Effect.provideService(McpWall.HubMessage, access?.toHub ?? false),
+          Effect.provideService(WalledAgent, access?.agent),
+        );
+      }).pipe(
         Effect.tapError(
           Effect.fnUntraced(function* (error) {
             const failure = yield* ToolFailures.ToolCallFailure;
@@ -517,13 +571,27 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
   return handlers as Toolkit.HandlersFrom<Tools>;
 });
 
-export const toLayer = <Tools extends Record<string, Tool.Any>, EX = never, RX = never>(
+/**
+ * The only way to build a toolkit's handlers. `walls` states every tool's reach for walled
+ * projects; it may be built with services, as for a lookup by a scheduled task's id.
+ */
+export const toLayer = <
+  Tools extends Record<string, Tool.Any>,
+  EX = never,
+  RX = never,
+  EW = never,
+  RW = never,
+>(
   toolkit: Toolkit.Toolkit<Tools>,
+  walls: Walls<Tools> | Effect.Effect<Walls<Tools>, EW, RW>,
   build: Handlers<Tools> | Effect.Effect<Handlers<Tools>, EX, RX>,
-): HandlersLayer<Tools, EX, Exclude<RX, Scope.Scope>> => {
+): HandlersLayer<Tools, EX | EW, Exclude<RX | RW | McpWall.McpWall, Scope.Scope>> => {
+  const wallsBuilt = Effect.isEffect(walls) ? walls : Effect.succeed(walls);
   // Checked as soon as they are given, so a forged declaration fails here.
   const withDeclarations = (declarations: Handlers<Tools>) =>
-    routed(toolkit, declarations, checkedHandlers(declarations));
+    Effect.flatMap(wallsBuilt, (built) =>
+      routed(toolkit, declarations, checkedHandlers(declarations), built),
+    );
   return handlersLayer(
     toolkit.toLayer(
       Effect.isEffect(build) ? Effect.flatMap(build, withDeclarations) : withDeclarations(build),

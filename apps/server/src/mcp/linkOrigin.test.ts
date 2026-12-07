@@ -50,6 +50,7 @@ import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
+import { layerNoWalls } from "./McpToolAccess.testkit.ts";
 
 // A linked environment's session drives this one's real orchestrator through
 // its real T3 tools. What the link starts carries its origin, and the link
@@ -117,9 +118,9 @@ const layerLaunches = Layer.effect(
 );
 
 const layerTools = Layer.mergeAll(
-  McpHttpServer.layerOrchestratorToolkit,
-  McpHttpServer.layerThreadToolkit,
-  McpHttpServer.layerProjectRegistration,
+  McpHttpServer.layerOrchestratorToolkit.pipe(Layer.provide(layerNoWalls)),
+  McpHttpServer.layerThreadToolkit.pipe(Layer.provide(layerNoWalls)),
+  McpHttpServer.layerProjectRegistration.pipe(Layer.provide(layerNoWalls)),
 ).pipe(
   Layer.provide(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),

@@ -35,6 +35,7 @@ import {
   type ServedPeer,
 } from "./PeerLinks.testkit.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
+import { toLayerOwn, layerNoWalls } from "../mcp/McpToolAccess.testkit.ts";
 
 /** What B's probe saw: the calling client and the modes it may start work with. */
 const Probe = Schema.Struct({ caller: Schema.String, modes: Schema.String });
@@ -55,7 +56,7 @@ const ProbeToolkit = Toolkit.make(
   }),
 );
 
-const probeHandlers = McpToolAccess.toLayer(ProbeToolkit, {
+const probeHandlers = toLayerOwn(ProbeToolkit, {
   probe: McpToolAccess.reads(() =>
     McpInvocationContext.McpInvocationContext.pipe(
       Effect.map((scope) => {
@@ -75,7 +76,12 @@ const probeHandlers = McpToolAccess.toLayer(ProbeToolkit, {
 });
 
 const serveB = (descriptor: ExecutionEnvironmentDescriptor) =>
-  servePeer(descriptor, McpHttpServer.toolkitRegistration(ProbeToolkit, probeHandlers));
+  servePeer(
+    descriptor,
+    McpHttpServer.toolkitRegistration(ProbeToolkit, probeHandlers).pipe(
+      Layer.provide(layerNoWalls),
+    ),
+  );
 
 /** Environment A, which links to B. */
 const makeA = (

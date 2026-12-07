@@ -1,3 +1,4 @@
+import { WalledAgent, visibleShell } from "./WalledAgent.ts";
 import {
   CommandId,
   ProviderDriverKind,
@@ -909,7 +910,7 @@ function stableCommandId(input: {
   );
 }
 
-function stableThreadId(input: {
+export function stableThreadId(input: {
   readonly scope: McpInvocationScope;
   readonly requestKey: string;
   readonly index: number;
@@ -924,6 +925,10 @@ function stableThreadId(input: {
     ].join(":"),
   );
 }
+
+/** The command a `schedule_task` retry key replays, and so the task it wrote. */
+export const scheduleTaskCommandId = (scope: McpInvocationScope, clientRequestId: string) =>
+  stableCommandId({ scope, requestKey: clientRequestId, operation: "schedule-task" });
 
 function stableMessageId(input: {
   readonly scope: McpInvocationScope;
@@ -1142,8 +1147,8 @@ function threadDetail(
     model: projection.thread.modelSelection.model,
     runtimeMode: projection.thread.runtimeMode,
     interactionMode: projection.thread.interactionMode,
-    linkedPullRequest: projection.thread.linkedPullRequest ?? null,
-    ...threadPullRequests(projection.thread.pullRequests, firstPage),
+    linkedPullRequest: shell.linkedPullRequest ?? null,
+    ...threadPullRequests(shell.pullRequests, firstPage),
     titleRegeneration:
       projection.thread.titleRegeneration === undefined ||
       projection.thread.titleRegeneration === null
@@ -1161,11 +1166,9 @@ function threadDetail(
           },
     branch: projection.thread.branch,
     worktreePath: projection.thread.worktreePath,
-    parentThreadId: projection.thread.lineage.parentThreadId,
-    relationshipToParent: projection.thread.lineage.relationshipToParent,
-    ...(projection.thread.delegatedFrom == null
-      ? {}
-      : { delegatedFrom: projection.thread.delegatedFrom }),
+    parentThreadId: shell.lineage.parentThreadId,
+    relationshipToParent: shell.lineage.relationshipToParent,
+    ...(shell.delegatedFrom == null ? {} : { delegatedFrom: shell.delegatedFrom }),
     runCount,
     itemCount,
     pendingRequestCount: projection.runtimeRequests.filter(
@@ -1978,6 +1981,8 @@ const make = Effect.gen(function* () {
     scope: McpThreadInvocationScope,
     taskId: NodeId,
   ): Effect.fn.Return<never, OrchestratorMcpFailure> {
+    const agent = yield* WalledAgent;
+    if (agent) return yield* agent.refuse;
     const owner = yield* threadManagement
       .findAppOwnedTaskThreadId(taskId)
       .pipe(Effect.mapError(threadManagementFailure));
@@ -2027,6 +2032,11 @@ const make = Effect.gen(function* () {
     );
     if (task === undefined || (task.childThreadId === null && task.remoteChild === undefined)) {
       return yield* taskNotFound(scope, taskId);
+    }
+    const agent = yield* WalledAgent;
+    if (agent) {
+      if (task.childThreadId === null || task.remoteChild !== undefined) return yield* agent.refuse;
+      yield* agent.checkThread(task.childThreadId);
     }
     if (task.childThreadId === null) {
       return yield* readRemoteTask(scope, task, waitTimedOut, acknowledgeTerminal);
@@ -2617,11 +2627,7 @@ const make = Effect.gen(function* () {
       const commandId =
         input.clientRequestId === undefined
           ? undefined
-          : stableCommandId({
-              scope,
-              requestKey: input.clientRequestId,
-              operation: "schedule-task",
-            });
+          : scheduleTaskCommandId(scope, input.clientRequestId);
       const upsertInput: ScheduledTaskUpsertInput = {
         title,
         prompt: input.prompt,
@@ -2676,15 +2682,18 @@ const make = Effect.gen(function* () {
               failure("orchestration_error", `Could not list scheduled tasks: ${error.message}`),
             ),
           );
-        return {
-          tasks: tasks
-            .filter(
-              (task) =>
-                (projectId === undefined || task.projectId === projectId) &&
-                (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
+        const matches = tasks.filter(
+          (task) =>
+            (projectId === undefined || task.projectId === projectId) &&
+            (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
+        );
+        const agent = yield* WalledAgent;
+        const visible = agent
+          ? yield* Effect.filter(matches, (task) =>
+              task.threadId === null ? Effect.succeed(true) : agent.ownsThread(task.threadId),
             )
-            .map((task) => scheduledTaskSummary(task, false)),
-        };
+          : matches;
+        return { tasks: visible.map((task) => scheduledTaskSummary(task, false)) };
       },
     ),
     updateScheduledTask: Effect.fn("OrchestratorMcpService.updateScheduledTask")(
@@ -3312,9 +3321,11 @@ const make = Effect.gen(function* () {
       // Cancelling stops the child and every task under it, each a write to a
       // thread its user may have raised above the parent's modes since it was
       // delegated. All of them are checked before anything is stopped.
+      const agent = yield* WalledAgent;
       const assertStoppable = Effect.fn("OrchestratorMcpService.assertStoppable")(function* (
         threadId: ThreadId,
       ): Effect.fn.Return<void, OrchestratorMcpFailure> {
+        if (agent) yield* agent.checkThread(threadId);
         const shell = yield* threadManagement
           .getThreadShell(threadId)
           .pipe(Effect.mapError(threadManagementFailure));
@@ -3376,6 +3387,7 @@ const make = Effect.gen(function* () {
             command,
             stopDescendants: (remoteDispatch) =>
               threadManagement.stopDelegatedTasks({
+                projectId: agent?.projectId,
                 threadId: childThreadId,
                 commandId,
                 reason,
@@ -3815,7 +3827,11 @@ const make = Effect.gen(function* () {
       return {
         projectId,
         currentThreadId: parent?.thread.id ?? null,
-        threads: page.map((shell) => listItemFromShell(scope, shell, nowMs)),
+        threads: yield* Effect.forEach(page, (shell) =>
+          visibleShell(shell).pipe(
+            Effect.map((visible) => listItemFromShell(scope, visible, nowMs)),
+          ),
+        ),
         nextCursor,
         total,
       } satisfies OrchestratorMcpThreadListResult;
@@ -3842,6 +3858,12 @@ const make = Effect.gen(function* () {
           ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
         })
         .pipe(Effect.mapError(threadManagementFailure));
+      const agent = yield* WalledAgent;
+      if (agent) {
+        for (const id of new Set(timeline.items.map((row) => row.sourceThreadId))) {
+          if (id !== shell.id) yield* agent.checkThread(id);
+        }
+      }
       const messageIdsByThread = new Map<ThreadId, Array<MessageId>>();
       for (const row of timeline.items) {
         if (row.item.type !== "user_message" && row.item.type !== "assistant_message") continue;
@@ -3864,7 +3886,7 @@ const make = Effect.gen(function* () {
         target,
         runCount,
         timeline.totalItems,
-        shell,
+        yield* visibleShell(shell),
         yield* Clock.currentTimeMillis,
         input.afterPosition === undefined &&
           input.itemId === undefined &&
@@ -4100,7 +4122,9 @@ const make = Effect.gen(function* () {
             reason,
           });
           // A retry with the same clientRequestId repeats only the stops that failed.
+          const agent = yield* WalledAgent;
           yield* threadManagement.stopDelegatedTasks({
+            projectId: agent?.projectId,
             threadId: input.threadId,
             commandId,
             reason,

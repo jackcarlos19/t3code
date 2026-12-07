@@ -1,3 +1,4 @@
+import * as WallPullRequests from "../../../pullRequest/PullRequestService.ts";
 // @effect-diagnostics nodeBuiltinImport:off - a directory junction needs no privilege on Windows.
 import * as NodeFSP from "node:fs/promises";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
@@ -42,6 +43,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
+import { layerNoWalls, layerWalled } from "../../McpToolAccess.testkit.ts";
 
 const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
@@ -243,6 +245,7 @@ it.effect(
         const toolkit = yield* ProjectToolkit.pipe(
           Effect.provide(
             McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+              Layer.provide(layerNoWalls),
               Layer.provide(dependencies),
             ),
           ),
@@ -378,6 +381,7 @@ it.effect("a launch steps an inherited mode down to the provider's, and refuses 
       const toolkit = yield* ProjectToolkit.pipe(
         Effect.provide(
           McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(layerNoWalls),
             Layer.provide(dependencies),
           ),
         ),
@@ -430,7 +434,10 @@ it.effect("a worker launched by a thread starts with that thread's tool override
     });
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(layerNoWalls),
+          Layer.provide(dependencies),
+        ),
       ),
     );
     yield* toolkit
@@ -490,7 +497,10 @@ it.effect("a launch with a model its provider does not advertise creates no thre
     });
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(layerNoWalls),
+          Layer.provide(dependencies),
+        ),
       ),
     );
     const launchWith = (instanceId: string, model: string) =>
@@ -578,6 +588,7 @@ it.effect("only a full-access client may pick the agent's own mode at launch", (
         const toolkit = yield* ProjectToolkit.pipe(
           Effect.provide(
             McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+              Layer.provide(layerNoWalls),
               Layer.provide(dependencies),
             ),
           ),
@@ -622,7 +633,10 @@ it.effect("a launch retried with the same clientRequestId replays the first one"
     });
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(layerNoWalls),
+          Layer.provide(dependencies),
+        ),
       ),
     );
     const launch = (clientRequestId: string | undefined) =>
@@ -683,7 +697,10 @@ it.effect("a launch binds only an existing checkout that is one of the project's
     }
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(layerNoWalls),
+          Layer.provide(dependencies),
+        ),
       ),
     );
     const launchInto = (worktreePath: string, clientRequestId?: string) =>
@@ -788,7 +805,10 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
     });
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(layerNoWalls),
+          Layer.provide(dependencies),
+        ),
       ),
     );
     const launchFrom = (baseRef: string, branch?: string) =>
@@ -849,6 +869,7 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
       const toolkit = yield* ProjectToolkit.pipe(
         Effect.provide(
           McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(layerNoWalls),
             Layer.provide(dependencies),
           ),
         ),
@@ -914,6 +935,7 @@ it.effect("a defaulted worktree launch stays shared only when Git says HEAD has 
       const toolkit = yield* ProjectToolkit.pipe(
         Effect.provide(
           McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(layerNoWalls),
             Layer.provide(dependencies),
           ),
         ),
@@ -943,7 +965,10 @@ it.effect("a client that is not a linked environment cannot import a thread", ()
     });
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(layerNoWalls),
+          Layer.provide(dependencies),
+        ),
       ),
     );
     const result = yield* toolkit
@@ -1006,7 +1031,10 @@ it.effect("a client launches with the fallback for an exhausted default", () =>
     });
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(layerNoWalls),
+          Layer.provide(dependencies),
+        ),
       ),
     );
     const result = yield* toolkit
@@ -1038,6 +1066,68 @@ const deletedProject = (id: ProjectId) => ({
   deletedAt: "2026-01-01T00:00:00.000Z",
 });
 
+it.effect("a walled agent cannot delete its own project, which would take its wall down", () =>
+  Effect.gen(function* () {
+    const deleted: Array<ProjectId> = [];
+    const projectId = ProjectId.make("project:client-target");
+    const callerThread = {
+      id: ThreadId.make("thread:walled"),
+      projectId,
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      activeRunId: "run:walled",
+      archivedAt: null,
+      deletedAt: null,
+    } as unknown as OrchestrationV2ThreadShell;
+    const harness = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched: [],
+      callerThread,
+    });
+    const dependencies = Layer.merge(
+      harness.dependencies,
+      Layer.mergeAll(
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/projects",
+          isScratchProject: () => Effect.succeed(false),
+        }),
+        Layer.mock(Project.ProjectService)({
+          delete: (input) =>
+            Effect.sync(() => {
+              deleted.push(input.projectId);
+              return deletedProject(input.projectId);
+            }),
+        }),
+        Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ discard: () => Effect.void }),
+      ),
+    );
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(
+            layerWalled(projectId, { [callerThread.id]: projectId }).pipe(
+              Layer.provide(Layer.mock(WallPullRequests.PullRequestService)({})),
+            ),
+          ),
+          Layer.provide(dependencies),
+        ),
+      ),
+    );
+
+    const refused = yield* toolkit
+      .handle("t3_project_delete", { projectId, force: true })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    expect(deleted).toEqual([]);
+    expect(refused.at(-1)?.result).toMatchObject({
+      code: "capability_denied",
+      message: expect.stringContaining("This project is walled"),
+    });
+  }),
+);
+
 it.effect("an agent cannot delete the built-in scratch project, even with force", () =>
   Effect.gen(function* () {
     const deleted: Array<ProjectId> = [];
@@ -1061,7 +1151,10 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
     );
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(layerNoWalls),
+          Layer.provide(dependencies),
+        ),
       ),
     );
 

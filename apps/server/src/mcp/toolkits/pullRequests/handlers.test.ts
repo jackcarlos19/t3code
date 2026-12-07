@@ -41,6 +41,7 @@ import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import * as PullRequestReviewGuideService from "../../../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
+import type { PullRequestTarget } from "../../../pullRequest/pullRequestTarget.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
@@ -162,6 +163,7 @@ interface HarnessOptions {
   readonly pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
   readonly git?: Partial<GitManager.GitManager["Service"]>;
   readonly managedPolicy?: Parameters<typeof ServerSettings.layerTest>[1];
+  readonly walled?: boolean;
 }
 
 const NO_GUIDE: PullRequestReviewGuideResult = { guide: null, run: null, currentHeadSha: "head-1" };
@@ -171,6 +173,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
 ) {
   const commands = yield* Ref.make<ReadonlyArray<OrchestrationCommand>>([]);
   const guideRequests = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
+  const watchRequests = yield* Ref.make<ReadonlyArray<PullRequestTarget>>([]);
   const thread = options.thread === undefined ? makeThread([]) : options.thread;
   const project = options.project === undefined ? makeProject() : options.project;
   const dispatch: Orchestrator.OrchestratorV2Shape["dispatch"] = (command) =>
@@ -186,13 +189,26 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       return { sequence: 1, storedEvents: [] };
     });
   const layerDependencies = Layer.mergeAll(
-    Layer.mock(PullRequestWatchService.PullRequestWatchService)({}),
+    Layer.mock(PullRequestWatchService.PullRequestWatchService)({
+      setWatching: ({ target, watching }) =>
+        Ref.update(watchRequests, (recorded) => [...recorded, target]).pipe(
+          Effect.as({
+            host: "github.com",
+            repository: target.repository ?? "",
+            number: target.number ?? 0,
+            url: target.url ?? "",
+            watching,
+            wasWatching: false,
+          }),
+        ),
+    }),
     Layer.mock(ProjectService.ProjectService)({
       getShell: () => Effect.succeed(Option.fromNullishOr(project)),
       listShells: () => Effect.succeed(options.projects ?? (project ? [project] : [])),
     }),
     Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({
-      get: () => Effect.succeed(NO_GUIDE),
+      get: (input) =>
+        Ref.update(guideRequests, (recorded) => [...recorded, input]).pipe(Effect.as(NO_GUIDE)),
       generate: (input) =>
         Ref.update(guideRequests, (recorded) => [...recorded, input]).pipe(
           Effect.andThen(
@@ -243,6 +259,11 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   const toolkit = yield* PullRequestsToolkit.pipe(
     Effect.provide(
       McpToolAccess.HandlersLayer.layer(PullRequestsHandlers.layer).pipe(
+        Layer.provide(
+          options.walled === true
+            ? McpToolAccessTestkit.layerWalled(PROJECT_ID, { [THREAD_ID]: PROJECT_ID })
+            : McpToolAccessTestkit.layerNoWalls,
+        ),
         Layer.provide(layerDependencies),
       ),
     ),
@@ -261,7 +282,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
       Effect.provide(layerDependencies),
     );
-  return { commands, guideRequests, call };
+  return { commands, guideRequests, watchRequests, call };
 });
 
 describe("pull request toolkit handlers", () => {
@@ -277,6 +298,105 @@ describe("pull request toolkit handlers", () => {
         threadId: THREAD_ID,
       });
       expect(yield* Ref.get(harness.commands)).toEqual([]);
+    }),
+  );
+
+  it.effect("keeps a shared tracked repository's guides in the caller's project", () =>
+    Effect.gen(function* () {
+      const caller = {
+        ...makeProject(null),
+        trackedFolders: [{ name: "shared", path: "/workspace/shared" }],
+      };
+      const other = { ...makeProject(), id: ProjectId.make("other") };
+      const harness = yield* makeHarness({
+        walled: true,
+        project: caller,
+        projects: [other, caller],
+        pullRequests: {
+          projectCheckouts: () =>
+            Effect.succeed(() => ({ ...makeProject(), workspaceRoot: "/workspace/shared" })),
+        },
+      });
+      yield* harness.call("write_pull_request_guides", {
+        pullRequests: [{ url: makeLink(1).url }],
+      });
+      yield* harness.call("read_pull_request_guide", { url: makeLink(1).url });
+      expect((yield* Ref.get(harness.guideRequests)).map((ref) => ref.projectId)).toEqual([
+        PROJECT_ID,
+        PROJECT_ID,
+      ]);
+    }),
+  );
+
+  it.effect("lists and unlinks only saved rows owned by the walled project", () =>
+    Effect.gen(function* () {
+      const own = makeLink(1, { headBranch: "one" });
+      const other = makeLink(2, {
+        headBranch: "two",
+        repository: "other/repo",
+        url: "https://github.com/other/repo/pull/2",
+      });
+      const harness = yield* makeHarness({
+        walled: true,
+        thread: makeThread([other, own]),
+        pullRequests: {
+          projectCheckouts: () =>
+            Effect.succeed((ref) =>
+              ref.repository === own.repository ? makeProject() : undefined,
+            ),
+        },
+      });
+      const result = yield* harness.call("list_thread_pull_requests", {});
+      expect(result.pullRequests.map((row) => row.number)).toEqual([1]);
+      const removed = yield* harness.call("unlink_pull_requests", { states: ["open"] });
+      expect(removed.unlinkedCount).toBe(1);
+      expect(removed.remaining).toBe(0);
+    }),
+  );
+
+  it.effect("keeps a walled agent from pull requests another project's checkout serves", () =>
+    Effect.gen(function* () {
+      const otherId = ProjectId.make("project-2");
+      // Before its first sync a shell has no identity: only the service finds the repository.
+      const other = { ...makeProject(null), id: otherId };
+      const harness = yield* makeHarness({
+        projects: [makeProject(), other],
+        walled: true,
+        pullRequests: {
+          projectCheckouts: () =>
+            Effect.succeed((ref) => (ref.repository === "other/repo" ? undefined : makeProject())),
+        },
+      });
+      const elsewhere = "https://github.com/other/repo/pull/5";
+      const refusals = yield* Effect.all([
+        harness.call("link_pull_request", { url: elsewhere }).pipe(Effect.flip),
+        harness
+          .call("link_pull_requests", {
+            urls: ["https://github.com/t3tools/t3code/pull/7", elsewhere],
+          })
+          .pipe(Effect.flip),
+        harness.call("watch_pull_request", { url: elsewhere }).pipe(Effect.flip),
+        harness
+          .call("watch_pull_request", { host: "github.com", repository: "other/repo", number: 5 })
+          .pipe(Effect.flip),
+        harness.call("read_pull_request_guide", { url: elsewhere }).pipe(Effect.flip),
+        harness
+          .call("write_pull_request_guides", { pullRequests: [{ url: elsewhere }] })
+          .pipe(Effect.flip),
+      ]);
+      for (const refusal of refusals) expect(refusal.message).toContain("This project is walled");
+      expect(yield* Ref.get(harness.commands)).toEqual([]);
+      expect(yield* Ref.get(harness.watchRequests)).toEqual([]);
+      expect(yield* Ref.get(harness.guideRequests)).toEqual([]);
+
+      // Its own repository's pull requests stay open to it.
+      const own = "https://github.com/t3tools/t3code/pull/7";
+      yield* harness.call("link_pull_request", { url: own });
+      yield* harness.call("watch_pull_request", { url: own });
+      yield* harness.call("write_pull_request_guides", { pullRequests: [{ url: own }] });
+      expect(yield* Ref.get(harness.commands)).toHaveLength(1);
+      expect(yield* Ref.get(harness.watchRequests)).toHaveLength(1);
+      expect(yield* Ref.get(harness.guideRequests)).toHaveLength(1);
     }),
   );
 

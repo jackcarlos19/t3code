@@ -13,6 +13,8 @@ import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { WalledAgent } from "../../WalledAgent.ts";
+import * as McpWall from "../../McpWall.ts";
 import {
   dispatchFailure,
   newCommandId,
@@ -111,7 +113,21 @@ const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A,
   handle: (params: P) => Effect.Effect<A, E, R>,
 ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
 
-export const layer = McpToolAccess.toLayer(ThreadToolkit, {
+const walls = Effect.gen(function* () {
+  const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+  return {
+    run_scheduled_task_now: ({ taskId }) => McpWall.scheduledTaskReach(scheduledTasks, taskId),
+    t3_thread_search: "own",
+    t3_thread_transfer: "own",
+    t3_thread_configure: "own",
+    t3_pending_request: "own",
+    t3_submit_output: "own",
+    t3_queue: "own",
+    t3_thread_organize: "own",
+  } satisfies McpToolAccess.Walls<typeof ThreadToolkit.tools>;
+});
+
+export const layer = McpToolAccess.toLayer(ThreadToolkit, walls, {
   run_scheduled_task_now: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
       const scheduler = yield* ScheduledTasks.ScheduledTaskService;
@@ -167,6 +183,16 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const { projection } = yield* readThread(input.threadId, ["contextTransfers"]);
+        const agent = yield* WalledAgent;
+        if (agent) {
+          for (const id of new Set(
+            projection.contextTransfers.flatMap((entry) => [
+              entry.sourceThreadId,
+              entry.targetThreadId,
+            ]),
+          ))
+            yield* agent.checkThread(id);
+        }
         return {
           transfers: projection.contextTransfers.map(
             ({ id, sourceThreadId, targetThreadId, status }) => ({

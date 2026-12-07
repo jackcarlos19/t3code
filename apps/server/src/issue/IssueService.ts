@@ -217,8 +217,15 @@ export class IssueService extends Context.Service<
      */
     readonly projectScope: (
       projectId: ProjectId,
-      select?: { readonly key?: string | undefined; readonly scope?: string | undefined },
-    ) => Effect.Effect<IssueScopeRef & { readonly host: string }, IssueError>;
+      select?: {
+        readonly key?: string | undefined;
+        readonly scope?: string | undefined;
+        readonly ownOnly?: "binding" | "detail";
+      },
+    ) => Effect.Effect<
+      IssueScopeRef & { readonly host: string; readonly issue?: IssueDetail },
+      IssueError
+    >;
     /**
      * Resolve through a matching project, preferring `preferredProjectId`; other scopes are read-only.
      * A standalone link with no project bound to its tracker resolves through `preferredProjectId`,
@@ -228,6 +235,7 @@ export class IssueService extends Context.Service<
     readonly resolveUrl: (
       url: string,
       preferredProjectId?: ProjectId,
+      mode?: "own" | "own-binding",
     ) => Effect.Effect<
       IssueRef & {
         readonly host: string;
@@ -856,27 +864,58 @@ const make = Effect.gen(function* () {
       return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
     }
     const named = select?.scope?.trim().toLowerCase();
-    const prefix = select?.key?.toLowerCase();
+    const prefix = select?.key?.trim().toLowerCase();
+    const byKey = supported.find((candidate) =>
+      prefix?.startsWith(`${candidate.scope.toLowerCase()}-`),
+    );
     const own =
       named === undefined
-        ? (supported.find((candidate) => prefix?.startsWith(`${candidate.scope.toLowerCase()}-`)) ??
-          supported[0])
+        ? (byKey ?? supported[0])
         : supported.find((candidate) => candidate.scope.toLowerCase() === named);
-    if (own === undefined) {
+    if (
+      own === undefined ||
+      (select?.ownOnly && prefix !== undefined && isStandaloneIssueTracker(own.api) && !byKey)
+    ) {
       return yield* new IssueOperationError({
         operation: "scope",
         reason: "not-found",
         detail: `This project does not track ${select?.scope?.trim()}. Use one of: ${[...new Set(supported.map((candidate) => candidate.scope))].join(", ")}.`,
       });
     }
-    return { projectId, tracker: own.tracker, host: own.host, scope: own.scope };
+    const ref = { projectId, tracker: own.tracker, host: own.host, scope: own.scope };
+    if (
+      select?.ownOnly === "detail" &&
+      select.key !== undefined &&
+      isStandaloneIssueTracker(own.api)
+    ) {
+      const issue = yield* detail({ ...ref, key: select.key });
+      const url = parseUrl(issue.url);
+      const canonical = url && own.api.parseIssueUrl(url);
+      if (
+        !canonical ||
+        canonical.scope.toLowerCase() !== own.scope.toLowerCase() ||
+        canonical.key.toLowerCase() !== prefix
+      ) {
+        return yield* new IssueOperationError({
+          operation: "scope",
+          reason: "not-found",
+          detail: "This issue does not belong to the selected tracker binding.",
+        });
+      }
+      return { ...ref, issue };
+    }
+    return ref;
   });
 
   /** A host whose hostname does not name it, such as GitHub Enterprise Server, is vouched for by a project on it. */
-  const parseOnProjectHost = (value: string) => {
+  const parseOnProjectHost = (value: string, projectId?: ProjectId) => {
     const url = parseUrl(value);
     if (url === null) return Effect.succeed(null);
-    return listProjects({ host: url.hostname, authority: url.host.toLowerCase() }).pipe(
+    return listProjects({
+      ...(projectId === undefined ? {} : { projectId }),
+      host: url.hostname,
+      authority: url.host.toLowerCase(),
+    }).pipe(
       Effect.map(({ supported }) => {
         for (const project of supported) {
           const parsed = sourceControlDefinitions.parseIssueUrl(
@@ -891,11 +930,15 @@ const make = Effect.gen(function* () {
   };
 
   const resolveUrl: IssueService["Service"]["resolveUrl"] = Effect.fn("IssueService.resolveUrl")(
-    function* (url, preferredProjectId) {
+    function* (url, preferredProjectId, mode) {
+      const onlyProject = mode === undefined ? undefined : preferredProjectId;
+      if (mode !== undefined && onlyProject === undefined)
+        return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
       const recognized = sourceControlDefinitions.parseIssueUrl(url);
       const standalone =
         recognized === null ? findStandaloneIssueUrl(registry.standalone, url) : null;
-      const gitHost = recognized ?? (standalone === null ? yield* parseOnProjectHost(url) : null);
+      const gitHost =
+        recognized ?? (standalone === null ? yield* parseOnProjectHost(url, onlyProject) : null);
       const parsed =
         gitHost === null
           ? standalone
@@ -910,7 +953,11 @@ const make = Effect.gen(function* () {
       const { tracker, link } = parsed;
       // A link names its server's port; a binding does only when its remote or web URL did.
       const authority = new URL(url).host.toLowerCase();
-      const { supported } = yield* listProjects({ host: link.host, authority });
+      const { supported } = yield* listProjects({
+        ...(onlyProject === undefined ? {} : { projectId: onlyProject }),
+        host: link.host,
+        authority,
+      });
       const onHost = supported.filter((project) => project.tracker === tracker);
       const onAuthority = onHost.filter((project) => project.host === authority);
       const onTracker = onAuthority.length > 0 ? onAuthority : onHost;
@@ -925,7 +972,7 @@ const make = Effect.gen(function* () {
               (project) => project.scope.toLowerCase() === gitHost?.link.scopeAlias,
             ),
           );
-        const lender = own ?? preferFirst(candidates);
+        const lender = own ?? (mode === undefined ? preferFirst(candidates) : undefined);
         if (lender === undefined) return null;
         const served = {
           ...lender,
@@ -942,11 +989,12 @@ const make = Effect.gen(function* () {
         };
         return { lender, served, resolved };
       };
-      if (standalone === null) {
+      if (standalone === null || mode === "own-binding") {
         const found = serve(onTracker);
         if (found === null) {
           return yield* new IssueOperationError({
             operation: "resolveUrl",
+            ...(mode === undefined ? {} : { reason: "not-found" as const }),
             detail: `No project in T3 Code is on ${link.host}. Add any ${link.host} project to read its issues.`,
           });
         }
@@ -965,7 +1013,7 @@ const make = Effect.gen(function* () {
       if (accounts.length === 0) {
         // No project is bound to the tracker: the caller's project, the No project included,
         // reads the link with the environment's credential.
-        if (preferredProjectId === undefined) {
+        if (mode !== undefined || preferredProjectId === undefined) {
           return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
         }
         const served = yield* requireStandaloneProject(
@@ -1018,7 +1066,13 @@ const make = Effect.gen(function* () {
         }
         const canonicalUrl = parseUrl(read.success.url);
         const canonical = canonicalUrl === null ? null : standalone.api.parseIssueUrl(canonicalUrl);
-        if (canonical !== null && canonical.workspace === standalone.link.workspace) {
+        if (
+          canonical !== null &&
+          canonical.workspace === standalone.link.workspace &&
+          (mode === undefined ||
+            (canonical.scope.toLowerCase() === scope &&
+              canonical.key.toLowerCase() === link.key.toLowerCase()))
+        ) {
           return { ...found.resolved, issue: toDetail(found.served, read.success) };
         }
       }

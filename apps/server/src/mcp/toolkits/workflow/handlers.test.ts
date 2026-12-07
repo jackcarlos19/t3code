@@ -22,6 +22,7 @@ const handlersWith = (
   scope: Partial<McpInvocationContext.McpInvocationScope> = {},
 ) =>
   McpToolAccess.HandlersLayer.layer(WorkflowHandlers.layer).pipe(
+    Layer.provide(McpToolAccessTestkit.layerNoWalls),
     Layer.provideMerge(
       Layer.mergeAll(
         NodeCrypto.layer,
@@ -197,6 +198,7 @@ it.effect(
       }).pipe(
         Effect.provide(
           McpHttpServer.toolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer).pipe(
+            Layer.provide(McpToolAccessTestkit.layerNoWalls),
             Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
             Layer.provide(NodeCrypto.layer),
             Layer.provide(McpToolAccessTestkit.liveThreadsLayer),

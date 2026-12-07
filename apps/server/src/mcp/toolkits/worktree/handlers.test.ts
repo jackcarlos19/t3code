@@ -193,7 +193,11 @@ const handoffFrom = <A, E>(
     const marker = path.join(tmp, "ran");
 
     const toolkit = yield* WorktreeToolkit.pipe(
-      Effect.provide(McpToolAccess.HandlersLayer.layer(WorktreeHandlers.layer)),
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(WorktreeHandlers.layer).pipe(
+          Layer.provide(McpToolAccessTestkit.layerNoWalls),
+        ),
+      ),
     );
     return yield* test({
       handoff: toolkit

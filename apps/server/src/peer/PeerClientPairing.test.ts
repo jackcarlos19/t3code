@@ -29,7 +29,6 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
-import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerClientPairing from "./PeerClientPairing.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -41,6 +40,7 @@ import {
   type ServedPeer,
   servePeer,
 } from "./PeerLinks.testkit.ts";
+import { toLayerOwn, layerNoWalls } from "../mcp/McpToolAccess.testkit.ts";
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
 const box = descriptorOf("environment-box", "Box", {
@@ -52,7 +52,9 @@ const NoTools = Toolkit.make();
 const serveBox = (descriptor: ExecutionEnvironmentDescriptor = box) =>
   servePeer(
     descriptor,
-    McpHttpServer.toolkitRegistration(NoTools, McpToolAccess.toLayer(NoTools, {})),
+    McpHttpServer.toolkitRegistration(NoTools, toLayerOwn(NoTools, {})).pipe(
+      Layer.provide(layerNoWalls),
+    ),
   );
 
 /** The laptop: its links, its own clients, and what answers a client asking to pair with a link. */

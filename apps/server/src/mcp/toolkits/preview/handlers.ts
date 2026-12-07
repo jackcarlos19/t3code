@@ -290,10 +290,33 @@ const handlers = {
   ),
 } satisfies McpToolAccess.Handlers<typeof PreviewToolkit.tools>;
 
+// The calling thread's own browser tabs.
+const walls = {
+  preview_status: "own",
+  preview_open: "own",
+  preview_dialog: "own",
+  preview_navigate: "own",
+  preview_resize: "own",
+  preview_set_appearance: "own",
+  preview_snapshot: "own",
+  preview_act: "own",
+  preview_evaluate: "own",
+  preview_wait_for: "own",
+  preview_recording_start: "own",
+  preview_recording_stop: "own",
+} satisfies McpToolAccess.Walls<typeof PreviewToolkit.tools>;
+
 const { preview_snapshot, ...standardHandlers } = handlers;
+const { preview_snapshot: snapshotWall, ...standardWalls } = walls;
 
-export const layerStandard = McpToolAccess.toLayer(PreviewStandardToolkit, standardHandlers);
+export const layerStandard = McpToolAccess.toLayer(
+  PreviewStandardToolkit,
+  standardWalls,
+  standardHandlers,
+);
 
-export const layerSnapshot = McpToolAccess.toLayer(PreviewSnapshotToolkit, {
-  preview_snapshot,
-});
+export const layerSnapshot = McpToolAccess.toLayer(
+  PreviewSnapshotToolkit,
+  { preview_snapshot: snapshotWall },
+  { preview_snapshot },
+);

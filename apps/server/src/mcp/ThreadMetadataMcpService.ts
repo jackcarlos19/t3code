@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { visibleLinks } from "./WalledAgent.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { threadNotFound } from "./threadAccess.ts";
@@ -194,7 +195,7 @@ const make = Effect.gen(function* () {
       action: input.action,
       commandId: updateCommandId,
       sequence: dispatched.sequence,
-      thread,
+      thread: yield* visibleLinks(thread),
     });
   });
 

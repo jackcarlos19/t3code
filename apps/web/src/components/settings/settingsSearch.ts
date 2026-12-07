@@ -535,6 +535,20 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("usage quota rate limit reset wake recover continue")],
   },
   {
+    id: "agent-wall",
+    title: msg("Walled projects"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [msg("wall isolate confine sandbox agents project cross project read message")],
+  },
+  {
+    id: "agent-wall-hub",
+    title: msg("Hub project"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [msg("wall hub coordinator project agents read message every project")],
+  },
+  {
     id: "auto-resume-limited-threads",
     title: msg("Resume after usage limits"),
     to: "/settings/threads",

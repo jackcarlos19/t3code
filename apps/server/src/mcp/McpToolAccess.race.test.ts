@@ -29,6 +29,7 @@ import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { layerNoWalls, toLayerOwn } from "./McpToolAccess.testkit.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const adapter = {
@@ -97,7 +98,7 @@ const renameRacingTheUser = (threadId: ThreadId, userRaises: boolean) =>
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const threads = yield* ThreadManagement.ThreadManagementService;
     const raised = yield* Ref.make(false);
-    const handlers = McpToolAccess.toLayer(RenameToolkit, {
+    const handlers = toLayerOwn(RenameToolkit, {
       rename: McpToolAccess.writesThreads(
         (input) => [input.threadId],
         (input) =>
@@ -142,6 +143,7 @@ const renameRacingTheUser = (threadId: ThreadId, userRaises: boolean) =>
       Effect.provideService(McpSchema.McpServerClient, mcpClient),
       Effect.provide(
         McpHttpServer.toolkitRegistration(RenameToolkit, handlers).pipe(
+          Layer.provide(layerNoWalls),
           Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         ),
       ),

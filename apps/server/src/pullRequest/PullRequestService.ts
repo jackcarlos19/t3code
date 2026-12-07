@@ -81,7 +81,8 @@ import {
   SourceControlProviderKind,
   type ThreadPullRequestKey,
 } from "@t3tools/contracts";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { ownPullRequestRepositories, pullRequestSyncKey } from "./pullRequestSyncKey.ts";
+import { isProjectWalled, resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
@@ -272,6 +273,13 @@ export class PullRequestService extends Context.Service<
     readonly addressedProject: (
       projectId: ProjectId,
     ) => Effect.Effect<OrchestrationProjectShell | undefined, PullRequestError>;
+    /** Resolve repository keys against a single snapshot of this project’s primary and tracked checkouts. */
+    readonly projectCheckouts: (
+      projectId: ProjectId,
+    ) => Effect.Effect<
+      (key: ThreadPullRequestKey) => OrchestrationProjectShell | undefined,
+      PullRequestError
+    >;
     readonly threadComments: (
       input: PullRequestThreadCommentsInput,
     ) => Effect.Effect<PullRequestThreadCommentsResult, PullRequestError>;
@@ -1288,8 +1296,45 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const ownRoute = (ref: PullRequestRef, supported: ReadonlyArray<SupportedProject>) => {
+    const repository = ref.repository.trim().toLowerCase();
+    const host = ref.host?.trim().toLowerCase();
+    for (const candidate of supported) {
+      if (
+        candidate.repository.toLowerCase() === repository &&
+        (host === undefined || host === candidate.host)
+      )
+        return candidate;
+      const identity = candidate.project.repositoryIdentity;
+      const key = pullRequestSyncKey(ref, identity);
+      if (key === null) continue;
+      const match = ownPullRequestRepositories(identity).find(
+        ({ key: own }) => own.host === key.host && own.repository === key.repository,
+      );
+      if (match === undefined) continue;
+      // Azure's provider uses its checkout's bare repository selector.
+      return candidate.repositoryKey !== null
+        ? candidate
+        : {
+            ...candidate,
+            repository: key.repository,
+            remote: sourceControlDefinitions.repositoryKeyFromRemote(match.locator.remoteUrl),
+          };
+    }
+    return undefined;
+  };
+
+  const projectCheckouts: PullRequestService["Service"]["projectCheckouts"] = (projectId) =>
+    listWorkspaceProjects({ projectId }).pipe(
+      Effect.map(
+        ({ supported }) =>
+          (key: ThreadPullRequestKey) =>
+            ownRoute({ ...key, projectId }, supported)?.project,
+      ),
+    );
+
   // Azure derives organization from the checkout; require the matching repository.
-  const requireProject = (ref: PullRequestRef): Effect.Effect<SupportedProject, PullRequestError> =>
+  const routeProject = (ref: PullRequestRef): Effect.Effect<SupportedProject, PullRequestError> =>
     listWorkspaceProjects({ projectId: ref.projectId }).pipe(
       Effect.flatMap(({ supported }): Effect.Effect<SupportedProject, PullRequestError> => {
         const own = supported[0];
@@ -1397,6 +1442,27 @@ export const make = Effect.gen(function* () {
         );
       }),
     );
+
+  const requireProject = Effect.fnUntraced(function* (ref: PullRequestRef) {
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new PullRequestOperationError({
+            operation: "resolveRepository",
+            detail: "The server settings could not be read.",
+            cause,
+          }),
+      ),
+    );
+    if (!isProjectWalled(settings, ref.projectId)) return yield* routeProject(ref);
+    const { supported } = yield* listWorkspaceProjects({ projectId: ref.projectId });
+    const own = ownRoute(ref, supported);
+    if (own !== undefined) return own;
+    return yield* new PullRequestOperationError({
+      operation: "resolveRepository",
+      detail: "This project is walled. Use one of its repositories or report to the hub project.",
+    });
+  });
 
   const resolveCanonicalRef = Effect.fn("PullRequestService.canonicalRef")(function* <
     I extends PullRequestRef,
@@ -4973,6 +5039,7 @@ export const make = Effect.gen(function* () {
     changes,
     servesProject,
     addressedProject,
+    projectCheckouts,
     preview: credentialCached(preview),
     threadComments,
     diff: credentialCached(diff),
