@@ -237,7 +237,8 @@ const walls = {
   t3_project_read: "own",
   t3_project_create: "beyond",
   t3_project_update: "own",
-  t3_project_delete: "own",
+  // Deleting a project also takes down its wall.
+  t3_project_delete: "beyond",
   t3_project_clone: "beyond",
 } satisfies McpToolAccess.Walls<typeof ProjectToolkit.tools>;
 

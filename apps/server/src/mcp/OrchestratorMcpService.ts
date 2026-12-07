@@ -909,7 +909,7 @@ function stableCommandId(input: {
   );
 }
 
-function stableThreadId(input: {
+export function stableThreadId(input: {
   readonly scope: McpInvocationScope;
   readonly requestKey: string;
   readonly index: number;
@@ -924,6 +924,10 @@ function stableThreadId(input: {
     ].join(":"),
   );
 }
+
+/** The command a `schedule_task` retry key replays, and so the task it wrote. */
+export const scheduleTaskCommandId = (scope: McpInvocationScope, clientRequestId: string) =>
+  stableCommandId({ scope, requestKey: clientRequestId, operation: "schedule-task" });
 
 function stableMessageId(input: {
   readonly scope: McpInvocationScope;
@@ -2617,11 +2621,7 @@ const make = Effect.gen(function* () {
       const commandId =
         input.clientRequestId === undefined
           ? undefined
-          : stableCommandId({
-              scope,
-              requestKey: input.clientRequestId,
-              operation: "schedule-task",
-            });
+          : scheduleTaskCommandId(scope, input.clientRequestId);
       const upsertInput: ScheduledTaskUpsertInput = {
         title,
         prompt: input.prompt,

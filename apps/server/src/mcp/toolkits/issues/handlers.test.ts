@@ -148,6 +148,7 @@ const projectLayer = Layer.mock(ProjectService.ProjectService)({
 const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
   issues: ReadonlyArray<ThreadIssueLink> = [],
   issueLayer?: Layer.Layer<IssueService.IssueService>,
+  walled = false,
 ) {
   const links = yield* Ref.make<ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>>([]);
   const layerDependencies = Layer.mergeAll(
@@ -188,7 +189,11 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
   const toolkit = yield* IssuesToolkit.pipe(
     Effect.provide(
       McpToolAccess.HandlersLayer.layer(IssuesHandlers.layer).pipe(
-        Layer.provide(McpToolAccessTestkit.layerNoWalls),
+        Layer.provide(
+          walled
+            ? McpToolAccessTestkit.layerWalled(PROJECT_ID, { [THREAD_ID]: PROJECT_ID })
+            : McpToolAccessTestkit.layerNoWalls,
+        ),
         Layer.provide(layerDependencies),
       ),
     ),
@@ -211,6 +216,46 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
 });
 
 describe("issue toolkit handlers", () => {
+  it.effect("keeps a walled agent from another project's issues named by URL", () =>
+    Effect.gen(function* () {
+      const touched: Array<string> = [];
+      const inOther = (url: string) => url.includes("/other/repo/");
+      const harness = yield* makeHarness(
+        [],
+        Layer.mock(IssueService.IssueService)({
+          resolveUrl: (url) =>
+            Effect.succeed({
+              projectId: inOther(url) ? ProjectId.make("project-2") : PROJECT_ID,
+              tracker: GITHUB,
+              host: "github.com",
+              scope: inOther(url) ? "other/repo" : "t3tools/t3code",
+              key: url.split("/").at(-1)!,
+              writable: true,
+            }),
+          detail: () => Effect.sync(() => touched.push("detail")).pipe(Effect.as(detail)),
+          comment: () => Effect.sync(() => touched.push("comment")),
+          setState: () => Effect.sync(() => touched.push("setState")),
+          linkMetadata: () => Effect.sync(() => touched.push("link")).pipe(Effect.as(detail)),
+        }),
+        true,
+      );
+      const url = "https://github.com/other/repo/issues/9";
+      const refusals = [
+        yield* harness.call("read_issue", { url }).pipe(Effect.flip),
+        yield* harness.call("comment_on_issue", { url, body: "hi" }).pipe(Effect.flip),
+        yield* harness.call("set_issue_state", { url, state: "closed" }).pipe(Effect.flip),
+        yield* harness.call("link_issue", { url }).pipe(Effect.flip),
+        yield* harness.call("unlink_issue", { url }).pipe(Effect.flip),
+      ];
+      for (const refusal of refusals) expect(refusal.message).toContain("This project is walled");
+      expect(touched).toEqual([]);
+      expect(yield* Ref.get(harness.links)).toEqual([]);
+
+      yield* harness.call("read_issue", { url: "https://github.com/t3tools/t3code/issues/3" });
+      expect(touched).toEqual(["detail"]);
+    }),
+  );
+
   it.effect("returns a Linear issue by URL with one issue read left before the rate limit", () =>
     Effect.gen(function* () {
       const tracker = IssueTrackerKind.make("linear");

@@ -1,7 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
+  CommandId,
   EnvironmentId,
+  NodeId,
   OrchestratorMcpFailure,
   ProjectId,
   ProviderInstanceId,
@@ -10,13 +12,17 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import * as Schema from "effect/Schema";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
@@ -43,11 +49,21 @@ const otherA = ThreadId.make("thread:a-other");
 const coordinatorB = ThreadId.make("thread:b-coordinator");
 const hubThread = ThreadId.make("thread:hub");
 const taskInB = ScheduledTaskId.make("scheduled:b");
+const environmentId = EnvironmentId.make("environment:wall");
+// What agent A's earlier `schedule_task` and `create_threads` with this key wrote, since moved to B.
+const replayKey = "replayed";
+const replayedTaskInB = ScheduledTasks.scheduledTaskIdForCommand(
+  CommandId.make(`command:mcp:session%3A${encodeURIComponent(agentA)}:schedule-task:${replayKey}`),
+);
+const replayedThreadInB = ThreadId.make(
+  `thread:mcp:session%3A${encodeURIComponent(agentA)}:${replayKey}:0`,
+);
 const projectOf: Record<string, ProjectId> = {
   [agentA]: projectA,
   [otherA]: projectA,
   [coordinatorB]: projectB,
   [hubThread]: hub,
+  [replayedThreadInB]: projectB,
 };
 
 const walled = {
@@ -59,7 +75,7 @@ const walled = {
 };
 
 const scopeOf = (threadId: ThreadId): McpInvocationContext.McpInvocationScope => ({
-  environmentId: EnvironmentId.make("environment:wall"),
+  environmentId,
   requestNamespace: `session:${threadId}`,
   thread: {
     threadId,
@@ -85,9 +101,16 @@ const client = McpSchema.McpServerClient.of({
 });
 
 /** Each test's record of which handlers a call reached and which notices the wall wrote. */
-const makeWorld = (settings: Parameters<typeof ServerSettings.layerTest>[0]) => {
+const makeWorld = (
+  settings: Parameters<typeof ServerSettings.layerTest>[0],
+  gone: {
+    readonly threads?: ReadonlyArray<ThreadId>;
+    readonly projects?: ReadonlyArray<ProjectId>;
+  } = {},
+) => {
   const reached: Array<string> = [];
-  const notices: Array<{ threadId: string; message: string }> = [];
+  const notices: Array<{ threadId: string; message: string; id: string }> = [];
+  const sent: Array<Record<string, unknown>> = [];
   const reach = (name: string) => () =>
     Effect.sync(() => reached.push(name)).pipe(
       Effect.andThen(
@@ -99,12 +122,27 @@ const makeWorld = (settings: Parameters<typeof ServerSettings.layerTest>[0]) => 
       Effect.succeed(
         projectOf[threadId] === undefined
           ? null
-          : { ...liveThreadShell(threadId), projectId: projectOf[threadId] },
+          : {
+              ...liveThreadShell(threadId),
+              projectId: projectOf[threadId],
+              deletedAt: gone.threads?.includes(threadId)
+                ? DateTime.makeUnsafe("2026-12-07T00:00:00.000Z")
+                : null,
+            },
+      ),
+  });
+  const projects = Layer.mock(ProjectStore.ProjectStoreV2)({
+    getShell: (projectId) =>
+      Effect.succeed(
+        gone.projects?.includes(projectId)
+          ? Option.none()
+          : Option.some({ id: projectId } as never),
       ),
   });
   const wallLayer = McpWall.layer.pipe(
     Layer.provide(ServerSettings.layerTest(settings)),
     Layer.provide(threads),
+    Layer.provide(projects),
     Layer.provide(IdAllocator.layer),
     Layer.provide(
       Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -128,7 +166,11 @@ const makeWorld = (settings: Parameters<typeof ServerSettings.layerTest>[0]) => 
           Effect.sync(() => {
             for (const event of events) {
               if (event.type === "turn-item.updated" && event.payload.type === "system_notice") {
-                notices.push({ threadId: event.threadId, message: event.payload.message });
+                notices.push({
+                  threadId: event.threadId,
+                  message: event.payload.message,
+                  id: event.payload.id,
+                });
               }
             }
             return [] as never;
@@ -148,7 +190,20 @@ const makeWorld = (settings: Parameters<typeof ServerSettings.layerTest>[0]) => 
         Layer.mock(OrchestratorMcpService.OrchestratorMcpService)({
           listThreads: reach("t3_thread_list"),
           readThread: reach("t3_thread_read"),
-          sendToThread: reach("t3_thread_send"),
+          sendToThread: (_scope, input) =>
+            Effect.sync(() => {
+              reached.push("t3_thread_send");
+              sent.push({ ...input });
+              return {
+                threadId: input.threadId,
+                link: formatThreadLink({ environmentId, threadId: input.threadId }, "Hub plans"),
+                messageId: "message:sent" as never,
+                runId: RunId.make("run:sent"),
+                taskId: NodeId.make("node:hub-task"),
+                status: "queued" as const,
+                delivery: "queued" as const,
+              };
+            }),
           interruptThread: reach("t3_thread_interrupt"),
           delegateTask: reach("delegate_task"),
           createThreads: reach("create_threads"),
@@ -156,7 +211,13 @@ const makeWorld = (settings: Parameters<typeof ServerSettings.layerTest>[0]) => 
           deleteScheduledTask: reach("delete_scheduled_task"),
         }),
         Layer.mock(ScheduledTasks.ScheduledTaskService)({
-          list: () => Effect.succeed({ tasks: [{ id: taskInB, projectId: projectB }] } as never),
+          list: () =>
+            Effect.succeed({
+              tasks: [
+                { id: taskInB, projectId: projectB },
+                { id: replayedTaskInB, projectId: projectB },
+              ],
+            } as never),
         }),
         Layer.mock(ThreadMetadataMcpService.ThreadMetadataMcpService)({}),
         Layer.mock(PeerForwarding.PeerForwarding)({}),
@@ -168,7 +229,7 @@ const makeWorld = (settings: Parameters<typeof ServerSettings.layerTest>[0]) => 
       ),
     ),
   );
-  return { reached, notices, layer, wallLayer, threads };
+  return { reached, notices, sent, layer, wallLayer, threads, projects };
 };
 
 const call = (caller: ThreadId, name: string, args: Record<string, unknown>) =>
@@ -199,7 +260,11 @@ it.effect(
       expect(refused).toContain("report to the hub project");
       expect(world.reached).toEqual([]);
       expect(world.notices).toEqual([
-        { threadId: agentA, message: expect.stringContaining("This project is walled") },
+        {
+          threadId: agentA,
+          message: expect.stringContaining("This project is walled"),
+          id: expect.any(String),
+        },
       ]);
     }).pipe(Effect.provide(world.layer));
   },
@@ -249,15 +314,146 @@ it.effect("lets a walled agent do everything inside its own project", () => {
   }).pipe(Effect.provide(world.layer));
 });
 
-it.effect("lets a walled agent message the hub but not read or steer it", () => {
+it.effect("lets a walled agent queue a plain message to the hub, and nothing more", () => {
   const world = makeWorld(walled);
   return Effect.gen(function* () {
-    yield* call(agentA, "t3_thread_send", { threadId: hubThread, message: "done" });
-    const read = yield* call(agentA, "t3_thread_read", { threadId: hubThread });
-    const steer = yield* call(agentA, "t3_thread_interrupt", { threadId: hubThread });
-    expect(read).toContain("may only send the hub's threads messages");
-    expect(steer).toContain("may only send the hub's threads messages");
+    const sent = yield* call(agentA, "t3_thread_send", { threadId: hubThread, message: "done" });
+    const refusals = [
+      yield* call(agentA, "t3_thread_read", { threadId: hubThread }),
+      yield* call(agentA, "t3_thread_interrupt", { threadId: hubThread }),
+      yield* call(agentA, "t3_thread_send", { threadId: hubThread, message: "now", mode: "steer" }),
+      yield* call(agentA, "t3_thread_send", {
+        threadId: hubThread,
+        message: "again",
+        mode: "restart",
+      }),
+      yield* call(agentA, "t3_thread_send", {
+        threadId: hubThread,
+        message: "forget",
+        freshContext: true,
+      }),
+      yield* call(agentA, "t3_thread_send", {
+        threadId: hubThread,
+        message: "answer",
+        outputSchema: { type: "object" },
+      }),
+      yield* call(agentA, "t3_thread_send", {
+        threadId: formatThreadLink({ environmentId, threadId: hubThread }),
+        message: "by link",
+      }),
+    ];
     expect(world.reached).toEqual(["t3_thread_send"]);
+    expect(world.sent).toEqual([expect.objectContaining({ threadId: hubThread, mode: "queue" })]);
+    for (const refusal of refusals) expect(refusal).toContain("plain messages to the hub");
+    // Nothing about the hub thread comes back: no title, link or task.
+    expect(sent).not.toContain("Hub plans");
+    expect(sent).not.toContain("t3-thread:");
+    expect(sent).not.toContain("node:hub-task");
+  }).pipe(Effect.provide(world.layer));
+});
+
+it.effect("keeps a walled agent's own sends as they were asked", () => {
+  const world = makeWorld(walled);
+  return Effect.gen(function* () {
+    const sent = yield* call(agentA, "t3_thread_send", {
+      threadId: otherA,
+      message: "now",
+      mode: "steer",
+    });
+    expect(world.sent).toEqual([expect.objectContaining({ threadId: otherA, mode: "steer" })]);
+    expect(sent).toContain("Hub plans");
+  }).pipe(Effect.provide(world.layer));
+});
+
+it.effect("refuses a walled agent whose own thread is deleted or unknown", () => {
+  const deleted = makeWorld(walled, { threads: [agentA] });
+  const unknown = makeWorld(walled);
+  return Effect.gen(function* () {
+    const refusals = [
+      yield* call(agentA, "t3_thread_read", { threadId: coordinatorB }).pipe(
+        Effect.provide(deleted.layer),
+      ),
+      yield* call(agentA, "t3_thread_list", { allProjects: true }).pipe(
+        Effect.provide(deleted.layer),
+      ),
+      yield* call(ThreadId.make("thread:gone"), "t3_thread_read", {
+        threadId: coordinatorB,
+      }).pipe(Effect.provide(unknown.layer)),
+    ];
+    for (const refusal of refusals) expect(refusal).toContain("was deleted");
+    expect(deleted.reached).toEqual([]);
+    expect(unknown.reached).toEqual([]);
+  });
+});
+
+it.effect("refuses a walled agent whose project was deleted with its own wall", () => {
+  // Deleting project A also cleared its override, so only B is walled now.
+  const world = makeWorld(
+    { agentWallHubProjectId: hub, projectSettingsOverrides: { [projectB]: { agentWall: true } } },
+    { projects: [projectA] },
+  );
+  return Effect.gen(function* () {
+    const refused = yield* call(agentA, "t3_thread_read", { threadId: coordinatorB });
+    expect(refused).toContain("was deleted");
+    expect(world.reached).toEqual([]);
+  }).pipe(Effect.provide(world.layer));
+});
+
+it.effect("refuses ids a walled agent cannot place in its project", () => {
+  const world = makeWorld(walled, { threads: [otherA] });
+  return Effect.gen(function* () {
+    const refusals = [
+      yield* call(agentA, "t3_thread_read", { threadId: ThreadId.make("thread:nowhere") }),
+      yield* call(agentA, "t3_thread_read", { threadId: otherA }),
+      yield* call(agentA, "t3_thread_read", {
+        threadId: formatThreadLink({ environmentId, threadId: coordinatorB }),
+      }),
+      yield* call(agentA, "t3_thread_send", {
+        threadId: `thread_${coordinatorB}`,
+        message: "hi",
+      }),
+    ];
+    for (const refusal of refusals) expect(refusal).toContain("This project is walled");
+    expect(world.reached).toEqual([]);
+  }).pipe(Effect.provide(world.layer));
+});
+
+it.effect("lets a walled agent name its own threads by link", () => {
+  const world = makeWorld(walled);
+  return Effect.gen(function* () {
+    yield* call(agentA, "t3_thread_read", {
+      threadId: formatThreadLink({ environmentId, threadId: otherA }),
+    });
+    yield* call(agentA, "t3_thread_read", { threadId: `thread_${otherA}` });
+    expect(world.reached).toEqual(["t3_thread_read", "t3_thread_read"]);
+  }).pipe(Effect.provide(world.layer));
+});
+
+it.effect("refuses a retry key that names work since moved to another project", () => {
+  const world = makeWorld(walled);
+  return Effect.gen(function* () {
+    const refusals = [
+      yield* call(agentA, "schedule_task", { clientRequestId: replayKey, prompt: "go", schedule }),
+      yield* call(agentA, "create_threads", { clientRequestId: replayKey, threads: [{}] }),
+    ];
+    for (const refusal of refusals) expect(refusal).toContain("This project is walled");
+    yield* call(agentA, "schedule_task", { clientRequestId: "fresh", prompt: "go", schedule });
+    yield* call(agentA, "create_threads", { clientRequestId: "fresh", threads: [{}] });
+    expect(world.reached).toEqual(["schedule_task", "create_threads"]);
+  }).pipe(Effect.provide(world.layer));
+});
+
+it.effect("shows each refused target as its own notice, and a retry as the same one", () => {
+  const world = makeWorld(walled);
+  return Effect.gen(function* () {
+    yield* call(agentA, "t3_thread_read", { threadId: coordinatorB });
+    yield* call(agentA, "t3_thread_read", { threadId: hubThread });
+    yield* call(agentA, "t3_thread_read", { threadId: coordinatorB });
+    const shown = new Map(world.notices.map((notice) => [notice.id, notice.message]));
+    expect([...shown.values()]).toEqual([
+      expect.stringContaining("reaches another project"),
+      expect.stringContaining("hub project"),
+    ]);
   }).pipe(Effect.provide(world.layer));
 });
 
@@ -321,6 +517,7 @@ it.effect("refuses a walled agent any tool registered without a wall", () => {
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(world.wallLayer),
         Layer.provide(world.threads),
+        Layer.provide(world.projects),
       ),
     ),
   );

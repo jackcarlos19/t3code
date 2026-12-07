@@ -545,11 +545,12 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
     handlers[name] = (params: unknown) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
-        if (tool !== undefined)
-          yield* wall.check(scope, name, reachOf(tool, toolWall, params, scope), params);
+        const toHub =
+          tool !== undefined &&
+          (yield* wall.check(scope, name, reachOf(tool, toolWall, params, scope), params));
         return yield* (
           handle as (params: unknown) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>
-        )(params);
+        )(params).pipe(Effect.provideService(McpWall.HubMessage, toHub));
       }).pipe(
         Effect.tapError(
           Effect.fnUntraced(function* (error) {

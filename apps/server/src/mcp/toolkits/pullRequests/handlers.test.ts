@@ -162,6 +162,7 @@ interface HarnessOptions {
   readonly pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
   readonly git?: Partial<GitManager.GitManager["Service"]>;
   readonly managedPolicy?: Parameters<typeof ServerSettings.layerTest>[1];
+  readonly walled?: boolean;
 }
 
 const NO_GUIDE: PullRequestReviewGuideResult = { guide: null, run: null, currentHeadSha: "head-1" };
@@ -243,7 +244,11 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   const toolkit = yield* PullRequestsToolkit.pipe(
     Effect.provide(
       McpToolAccess.HandlersLayer.layer(PullRequestsHandlers.layer).pipe(
-        Layer.provide(McpToolAccessTestkit.layerNoWalls),
+        Layer.provide(
+          options.walled === true
+            ? McpToolAccessTestkit.layerWalled(PROJECT_ID, { [THREAD_ID]: PROJECT_ID })
+            : McpToolAccessTestkit.layerNoWalls,
+        ),
         Layer.provide(layerDependencies),
       ),
     ),
@@ -278,6 +283,52 @@ describe("pull request toolkit handlers", () => {
         threadId: THREAD_ID,
       });
       expect(yield* Ref.get(harness.commands)).toEqual([]);
+    }),
+  );
+
+  it.effect("keeps a walled agent from another project's pull request guides", () =>
+    Effect.gen(function* () {
+      const other = {
+        ...makeProject({
+          canonicalKey: "github.com/other/repo",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "git@github.com:other/repo.git",
+          },
+          provider: SourceControlProviderKind.make("github"),
+          displayName: "other/repo",
+          owner: "other",
+          name: "repo",
+        }),
+        id: ProjectId.make("project-2"),
+      };
+      const harness = yield* makeHarness({ projects: [makeProject(), other], walled: true });
+      const refusals = [
+        yield* harness
+          .call("read_pull_request_guide", { url: "https://github.com/other/repo/pull/5" })
+          .pipe(Effect.flip),
+        yield* harness
+          .call("read_pull_request_guide", {
+            host: "github.com",
+            repository: "other/repo",
+            number: 5,
+          })
+          .pipe(Effect.flip),
+        yield* harness
+          .call("write_pull_request_guides", {
+            pullRequests: [{ url: "https://github.com/other/repo/pull/5" }],
+          })
+          .pipe(Effect.flip),
+      ];
+      for (const refusal of refusals) expect(refusal.message).toContain("This project is walled");
+      expect(yield* Ref.get(harness.guideRequests)).toEqual([]);
+
+      // Its own repository's guides stay open to it.
+      yield* harness.call("write_pull_request_guides", {
+        pullRequests: [{ url: "https://github.com/t3tools/t3code/pull/7" }],
+      });
+      expect(yield* Ref.get(harness.guideRequests)).toHaveLength(1);
     }),
   );
 

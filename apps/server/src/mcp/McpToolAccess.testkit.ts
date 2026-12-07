@@ -8,11 +8,16 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import type { Tool, Toolkit } from "effect/ai";
 
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -108,8 +113,39 @@ export const idleThreadProjection = (
 /** For toolkit tests that never wall a caller in; `McpWall.test.ts` drives the real wall. */
 export const layerNoWalls = Layer.succeed(
   McpWall.McpWall,
-  McpWall.McpWall.of({ check: () => Effect.void }),
+  McpWall.McpWall.of({ check: () => Effect.succeed(false) }),
 );
+
+/** The real wall, with `projectId` walled and each thread in `threads` placed in its project. */
+export const layerWalled = (projectId: ProjectId, threads: Readonly<Record<string, ProjectId>>) =>
+  McpWall.layer.pipe(
+    Layer.provide(
+      ServerSettings.layerTest({ projectSettingsOverrides: { [projectId]: { agentWall: true } } }),
+    ),
+    Layer.provide(
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadShell: (threadId) =>
+          Effect.succeed(
+            threads[threadId] === undefined
+              ? null
+              : { ...liveThreadShell(threadId), projectId: threads[threadId] },
+          ),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(ProjectStore.ProjectStoreV2)({
+        getShell: (id) => Effect.succeedSome({ id } as never),
+      }),
+    ),
+    // No run to show a refusal in.
+    Layer.provide(
+      Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        getThreadRecords: () => Effect.succeed({ runs: [] } as never),
+      }),
+    ),
+    Layer.provide(Layer.mock(EventSink.EventSinkV2)({})),
+    Layer.provide(IdAllocator.layer),
+  );
 
 /** `McpToolAccess.toLayer` for a test toolkit whose tools all act only on their caller. */
 export const toLayerOwn = <Tools extends Record<string, Tool.Any>, EX = never, RX = never>(

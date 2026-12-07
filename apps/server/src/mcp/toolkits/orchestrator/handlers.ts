@@ -7,8 +7,9 @@ import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
-import { readCaller } from "../../threadAccess.ts";
+import { readCaller, unavailable } from "../../threadAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpWall from "../../McpWall.ts";
@@ -186,7 +187,17 @@ const handlers = {
         Effect.gen(function* () {
           const scope = yield* McpInvocationContext.McpInvocationContext;
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          return yield* service.sendToThread(scope, input);
+          if (!(yield* McpWall.HubMessage)) return yield* service.sendToThread(scope, input);
+          // A walled agent's report waits behind the hub's work and learns nothing of its thread.
+          const {
+            link: _link,
+            taskId: _taskId,
+            ...sent
+          } = yield* service.sendToThread(scope, {
+            ...input,
+            mode: "queue",
+          });
+          return sent;
         }),
     ),
     // There the thread's parent is here, so only this side can make a follow-up a task.
@@ -284,6 +295,7 @@ const handlers = {
 
 const walls = Effect.gen(function* () {
   const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+  const threadManagement = yield* ThreadManagement.ThreadManagementService;
   return {
     orchestrator_capabilities: "own",
     delegate_task: ({ target }, scope) => McpWall.elsewhere(scope, [target?.environmentId]),
@@ -291,23 +303,49 @@ const walls = Effect.gen(function* () {
     task_cancel: "own",
     t3_workflow_stop: "own",
     t3_background_wait: "own",
-    schedule_task: ({ scheduledTaskId }) =>
-      scheduledTaskId === undefined
-        ? "own"
-        : McpWall.scheduledTaskReach(scheduledTasks, scheduledTaskId),
+    schedule_task: ({ scheduledTaskId, clientRequestId }, scope) =>
+      scheduledTaskId !== undefined
+        ? McpWall.scheduledTaskReach(scheduledTasks, scheduledTaskId)
+        : clientRequestId === undefined
+          ? "own"
+          : // A retry key rewrites the task it created, wherever its user has since moved it.
+            McpWall.scheduledTaskReach(
+              scheduledTasks,
+              ScheduledTasks.scheduledTaskIdForCommand(
+                OrchestratorMcpService.scheduleTaskCommandId(scope, clientRequestId),
+              ),
+              "own",
+            ),
     list_scheduled_tasks: "own",
     delete_scheduled_task: ({ scheduledTaskId }) =>
       McpWall.scheduledTaskReach(scheduledTasks, scheduledTaskId),
     request_secret: "own",
-    create_threads: ({ threads }, scope) =>
-      McpWall.elsewhere(
+    create_threads: ({ threads, clientRequestId }, scope) => {
+      const reach = McpWall.elsewhere(
         scope,
         threads.map((thread) => thread.target?.environmentId),
-      ),
+      );
+      if (reach === "beyond" || clientRequestId === undefined) return reach;
+      // A retry key replays the threads it created, which a scratch promotion can move.
+      return Effect.forEach(threads, (_, index) =>
+        threadManagement.getThreadShell(
+          OrchestratorMcpService.stableThreadId({ scope, requestKey: clientRequestId, index }),
+        ),
+      ).pipe(
+        Effect.map((shells): McpWall.Reach => ({
+          projects: shells.flatMap((shell) => (shell === null ? [] : [shell.projectId])),
+        })),
+        Effect.mapError(unavailable),
+      );
+    },
     t3_thread_list: ({ allProjects }) => (allProjects === true ? "beyond" : "own"),
     t3_thread_read: "own",
     t3_thread_update: "own",
-    t3_thread_send: "message",
+    // Only a plain message may enter the hub: nothing that steers, restarts or clears its thread.
+    t3_thread_send: ({ mode, freshContext, outputSchema }) =>
+      mode !== "steer" && mode !== "restart" && freshContext !== true && outputSchema === undefined
+        ? "message"
+        : "own",
     t3_thread_wait: "own",
     t3_thread_interrupt: "own",
     t3_environment_links: "own",

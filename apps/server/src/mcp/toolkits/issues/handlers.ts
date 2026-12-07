@@ -16,6 +16,7 @@ import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as McpWall from "../../McpWall.ts";
 import {
   IssueLinkFailedError,
   IssueProjectNotFoundError,
@@ -56,10 +57,9 @@ function listThreadIssues(
   };
 }
 
-const make = Effect.gen(function* () {
+const makeLookups = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const issues = yield* IssueService.IssueService;
-  const threadIssues = yield* ThreadIssueService.ThreadIssueService;
 
   /** The caller's own thread, read when a tool defaults to it. */
   const callerThread = Effect.fn("IssuesToolkit.callerThread")(function* () {
@@ -71,6 +71,23 @@ const make = Effect.gen(function* () {
           Effect.map((shell) => shell ?? undefined),
         );
   });
+
+  /** A URL resolves through whichever project here holds its repository, the named one first. */
+  const resolveUrl = Effect.fn("IssuesToolkit.resolveUrl")(function* (
+    url: string,
+    projectId: ProjectId | undefined,
+  ) {
+    return yield* issues.resolveUrl(url, projectId ?? (yield* callerThread())?.projectId);
+  });
+
+  return { callerThread, resolveUrl };
+});
+
+const make = Effect.gen(function* () {
+  const engine = yield* Orchestrator.OrchestratorV2;
+  const issues = yield* IssueService.IssueService;
+  const threadIssues = yield* ThreadIssueService.ThreadIssueService;
+  const { callerThread, resolveUrl } = yield* makeLookups;
 
   const requireThread = Effect.fn("IssuesToolkit.requireThread")(function* (
     requested: ThreadId | undefined,
@@ -114,8 +131,7 @@ const make = Effect.gen(function* () {
   ) {
     yield* McpInvocationContext.requireMcpCapability("issues");
     if (input.url !== undefined) {
-      const preferred = input.projectId ?? (yield* callerThread())?.projectId;
-      const resolved = yield* issues.resolveUrl(input.url, preferred);
+      const resolved = yield* resolveUrl(input.url, input.projectId);
       return { ...resolved, url: input.url } satisfies ResolvedTarget;
     }
     if (input.key === undefined) return yield* new IssueTargetIncompleteError();
@@ -319,15 +335,30 @@ const make = Effect.gen(function* () {
 });
 
 // Issues live on the calling thread's forge; a named project or thread is checked like any other.
-const walls = {
-  list_issues: "own",
-  read_issue: "own",
-  create_issue: "own",
-  comment_on_issue: "own",
-  set_issue_state: "own",
-  link_issue: "own",
-  unlink_issue: "own",
-  list_thread_issues: "own",
-} satisfies McpToolAccess.Walls<typeof IssuesToolkit.tools>;
+const walls = Effect.gen(function* () {
+  const { resolveUrl } = yield* makeLookups;
+  // An issue named by URL belongs to the project holding its repository, which need not be the caller's.
+  const byUrl = (
+    input: Pick<IssueTargetInput, "url" | "projectId">,
+    scope: McpInvocationContext.McpInvocationScope,
+  ): McpWall.Reach | Effect.Effect<McpWall.Reach> =>
+    input.url === undefined
+      ? "own"
+      : resolveUrl(input.url, input.projectId).pipe(
+          Effect.map((resolved): McpWall.Reach => ({ projects: [resolved.projectId] })),
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.orElseSucceed((): McpWall.Reach => "unknown"),
+        );
+  return {
+    list_issues: "own",
+    read_issue: byUrl,
+    create_issue: "own",
+    comment_on_issue: byUrl,
+    set_issue_state: byUrl,
+    link_issue: byUrl,
+    unlink_issue: byUrl,
+    list_thread_issues: "own",
+  } satisfies McpToolAccess.Walls<typeof IssuesToolkit.tools>;
+});
 
 export const layer = McpToolAccess.toLayer(IssuesToolkit, walls, make);

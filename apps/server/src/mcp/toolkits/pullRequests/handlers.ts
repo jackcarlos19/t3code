@@ -12,6 +12,7 @@ import {
   type PullRequestState,
   type PullRequestWatchUntil,
   type OrchestrationV2ThreadShell,
+  OrchestratorMcpFailure,
   type SourceControlFailureReason,
   SourceControlProviderError,
   type ThreadId,
@@ -55,6 +56,7 @@ import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as McpWall from "../../McpWall.ts";
 import { threadNotFound } from "../../threadAccess.ts";
 import {
   type ListThreadPullRequestsResult,
@@ -373,6 +375,64 @@ const pushHooksQuestion = (
   return `Push ${branch} and run this repository's ${named} (contents ${key})?`;
 };
 
+/** Finds the project that holds each named pull request, which need not be the caller's. */
+const makeLocateAll = Effect.gen(function* () {
+  const engine = yield* Orchestrator.OrchestratorV2;
+  const projects = yield* ProjectService.ProjectService;
+  const pullRequests = yield* PullRequestService.PullRequestService;
+  return Effect.fn("PullRequestsToolkit.locateAll")(function* (
+    targets: ReadonlyArray<Omit<PullRequestTargetInput, "threadId">>,
+  ) {
+    const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
+    const callerThread =
+      scope.thread === undefined
+        ? undefined
+        : yield* engine.getThreadShell(scope.thread.threadId).pipe(
+            Effect.orElseSucceed(() => null),
+            Effect.map((shell) => shell ?? undefined),
+          );
+    const known = yield* projects
+      .listShells()
+      .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
+    const callerProject =
+      callerThread === undefined
+        ? undefined
+        : yield* pullRequests
+            .addressedProject(callerThread.projectId)
+            .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
+    // A pull request named by host and repository builds its URL through the project that holds
+    // it, which need not be the caller's.
+    const urlProject = (input: PullRequestTargetInput) =>
+      input.url === undefined && input.host !== undefined && input.repository !== undefined
+        ? (projectForPullRequest(
+            known,
+            { host: input.host, repository: input.repository },
+            callerProject,
+          ) ?? callerProject)
+        : callerProject;
+    return yield* Effect.forEach(targets, (input) =>
+      resolveTarget(input, urlProject(input)).pipe(
+        Effect.map((target) => ({
+          input,
+          target,
+          project: projectForPullRequest(known, target, callerProject),
+          callerProject,
+          failure: null,
+        })),
+        Effect.catch((error) =>
+          Effect.succeed({
+            input,
+            target: null,
+            project: undefined,
+            callerProject,
+            failure: error.message,
+          }),
+        ),
+      ),
+    );
+  });
+});
+
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
@@ -382,8 +442,6 @@ const make = Effect.gen(function* () {
   const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-
-  const projects = yield* ProjectService.ProjectService;
   const random = yield* SecureRandom.SecureRandom;
   // The administrator's limit, fixed for the server's life as it is where turns start.
   const maxRuntimeMode = (yield* ServerSettings.ServerSettingsService).managedPolicy?.limits
@@ -488,57 +546,7 @@ const make = Effect.gen(function* () {
       );
   });
 
-  const locateAll = Effect.fn("PullRequestsToolkit.locateAll")(function* (
-    targets: ReadonlyArray<Omit<PullRequestTargetInput, "threadId">>,
-  ) {
-    const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
-    const callerThread =
-      scope.thread === undefined
-        ? undefined
-        : yield* engine.getThreadShell(scope.thread.threadId).pipe(
-            Effect.orElseSucceed(() => null),
-            Effect.map((shell) => shell ?? undefined),
-          );
-    const known = yield* projects
-      .listShells()
-      .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
-    const callerProject =
-      callerThread === undefined
-        ? undefined
-        : yield* pullRequests
-            .addressedProject(callerThread.projectId)
-            .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
-    // A pull request named by host and repository builds its URL through the project that holds
-    // it, which need not be the caller's.
-    const urlProject = (input: PullRequestTargetInput) =>
-      input.url === undefined && input.host !== undefined && input.repository !== undefined
-        ? (projectForPullRequest(
-            known,
-            { host: input.host, repository: input.repository },
-            callerProject,
-          ) ?? callerProject)
-        : callerProject;
-    return yield* Effect.forEach(targets, (input) =>
-      resolveTarget(input, urlProject(input)).pipe(
-        Effect.map((target) => ({
-          input,
-          target,
-          project: projectForPullRequest(known, target, callerProject),
-          callerProject,
-          failure: null,
-        })),
-        Effect.catch((error) =>
-          Effect.succeed({
-            input,
-            target: null,
-            project: undefined,
-            callerProject,
-            failure: error.message,
-          }),
-        ),
-      ),
-    );
-  });
+  const locateAll = yield* makeLocateAll;
 
   const guideReference = (
     project: OrchestrationProjectShell,
@@ -1536,25 +1544,50 @@ const make = Effect.gen(function* () {
 });
 
 // Pull requests live on the calling thread's forge; a named thread is checked like any other.
-const walls = {
-  link_pull_request: "own",
-  link_pull_requests: "own",
-  unlink_pull_request: "own",
-  unlink_pull_requests: "own",
-  list_thread_pull_requests: "own",
-  watch_pull_request: "own",
-  unwatch_pull_request: "own",
-  write_pull_request_guides: "own",
-  read_pull_request_guide: "own",
-  pull_request_read: "own",
-  pull_request_list: "own",
-  pull_request_create: "own",
-  pull_request_update: "own",
-  pull_request_respond: "own",
-  pull_request_review: "own",
-  pull_request_merge: "own",
-  ci_logs: "own",
-  ci_rerun: "own",
-} satisfies McpToolAccess.Walls<typeof PullRequestsToolkit.tools>;
+const walls = Effect.gen(function* () {
+  const locateAll = yield* makeLocateAll;
+  // A guide is kept with the project that holds its pull request, found by URL or repository.
+  const guideReach = (
+    targets: ReadonlyArray<Omit<PullRequestTargetInput, "threadId">>,
+    scope: McpInvocationContext.McpInvocationScope,
+  ) =>
+    locateAll(targets).pipe(
+      Effect.map((located): McpWall.Reach =>
+        located.some((entry) => entry.target === null)
+          ? "unknown"
+          : {
+              projects: located.flatMap((entry) => {
+                const project = entry.project ?? entry.callerProject;
+                return project === undefined ? [] : [project.id];
+              }),
+            },
+      ),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+      Effect.mapError(
+        (error) =>
+          new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+      ),
+    );
+  return {
+    link_pull_request: "own",
+    link_pull_requests: "own",
+    unlink_pull_request: "own",
+    unlink_pull_requests: "own",
+    list_thread_pull_requests: "own",
+    watch_pull_request: "own",
+    unwatch_pull_request: "own",
+    write_pull_request_guides: ({ pullRequests }, scope) => guideReach(pullRequests, scope),
+    read_pull_request_guide: (input, scope) => guideReach([input], scope),
+    pull_request_read: "own",
+    pull_request_list: "own",
+    pull_request_create: "own",
+    pull_request_update: "own",
+    pull_request_respond: "own",
+    pull_request_review: "own",
+    pull_request_merge: "own",
+    ci_logs: "own",
+    ci_rerun: "own",
+  } satisfies McpToolAccess.Walls<typeof PullRequestsToolkit.tools>;
+});
 
 export const layer = McpToolAccess.toLayer(PullRequestsToolkit, walls, make);
