@@ -61,6 +61,7 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
     "defaultRuntimeMode",
     "responseStreamingMode",
     "enableAgentBrowserAccess",
+    "agentWall",
     "sidebarAutoSettleOnMerge",
     "sidebarAutoSettleAfterDays",
   ],
@@ -405,6 +406,21 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     value={uniform("enableAgentBrowserAccess")}
                     disabled={disabledFor("enableAgentBrowserAccess")}
                     onValueChange={(value) => write({ enableAgentBrowserAccess: value })}
+                  />
+                </SettingsSection>
+                <SettingsSection title={gt`Project walls`}>
+                  <SettingsSwitchRow
+                    icon={{ ios: "lock", android: "lock" }}
+                    label={gt`Walled projects`}
+                    subtitle={managedSubtitle(
+                      "agentWall",
+                      projectSelected
+                        ? gt`Agents in this project see and act only inside it. They can still message the hub project's threads.`
+                        : gt`Agents see and act only inside their own project, and can message the hub project's threads. Projects can override it.`,
+                    )}
+                    value={uniform("agentWall")}
+                    disabled={disabledFor("agentWall")}
+                    onValueChange={(value) => write({ agentWall: value })}
                   />
                 </SettingsSection>
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />

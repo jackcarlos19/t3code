@@ -64,6 +64,7 @@ const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServer
     "defaultRuntimeMode",
     "responseStreamingMode",
     "enableAgentBrowserAccess",
+    "agentWall",
     "sidebarAutoSettleOnMerge",
     "sidebarAutoSettleAfterDays",
   ],
@@ -713,6 +714,23 @@ export function ServerSettingsScreen() {
                 "enableAgentBrowserAccess",
                 m(msg("Agent browser access")),
                 m(msg("Allow agents to use the in-app preview browser.")),
+              )}
+            </GroupedSection>
+            <GroupedSection title={m(msg("Project walls"))}>
+              {toggle(
+                "agentWall",
+                m(msg("Walled projects")),
+                projectSelected
+                  ? m(
+                      msg(
+                        "Agents in this project see and act only inside it. They can still message the hub project's threads.",
+                      ),
+                    )
+                  : m(
+                      msg(
+                        "Agents see and act only inside their own project, and can message the hub project's threads. Projects can override it.",
+                      ),
+                    ),
               )}
             </GroupedSection>
             {!projectSelected && autoSettleRef !== null ? (
