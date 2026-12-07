@@ -39,6 +39,8 @@ import {
 } from "./WorkflowForge.ts";
 import { subjectSet } from "./runReferences.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+import * as WorkflowThreads from "./WorkflowThreads.ts";
+import * as WorkflowUsage from "./WorkflowUsage.ts";
 import { withoutRoutineSpans } from "@t3tools/shared/observability";
 
 /** A step that could not be completed. Its run is paused until someone resumes it. */
@@ -1097,6 +1099,14 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
       const keyValues = yield* KeyValues;
       const link = yield* EngineLink;
       const forge = Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable);
+      const usage = Option.getOrElse(
+        yield* Effect.serviceOption(WorkflowUsage.WorkflowUsage),
+        () => WorkflowUsage.unavailable,
+      );
+      const threads = Option.getOrElse(
+        yield* Effect.serviceOption(WorkflowThreads.WorkflowThreads),
+        () => WorkflowThreads.unavailable,
+      );
       yield* Activity.make({
         name: "run/begin",
         execute: store.runStarted({
@@ -1169,7 +1179,7 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
             workflow: definition.name,
             store,
             names: new Set(),
-            forStep: (name) => forStep(store, keyValues, link, forge, runId, name),
+            forStep: (name) => forStep(store, keyValues, link, forge, usage, threads, runId, name),
             inFlight: link.inFlight,
             watchTurn: Effect.fn("RunContext.watchTurn")(function* (wait: string) {
               if (link.current !== undefined) yield* link.current.watchTurn(runId, wait);

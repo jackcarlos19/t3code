@@ -24,5 +24,9 @@ export const checkOptions = (
   const unknown = Object.keys(options).filter((key) => !allowed.includes(key));
   if (unknown.length === 0) return;
   const listed = (keys: ReadonlyArray<string>) => keys.map((key) => `\`${key}\``).join(", ");
-  throw new Error(`${what} does not take ${listed(unknown)}. It takes ${listed(allowed)}.`);
+  throw new Error(
+    allowed.length === 0
+      ? `${what} takes no options; got ${listed(unknown)}.`
+      : `${what} does not take ${listed(unknown)}. It takes ${listed(allowed)}.`,
+  );
 };

@@ -80,6 +80,77 @@ t3 workflow store set <key> '<json>'
 - **Webhooks**: Run `t3 workflow hooks` to get each hook's secret path (prepend your server URL). Deduplicates retries by delivery header (e.g. `X-GitHub-Delivery`), rejects bodies >1 MiB, and rate-limits to 60 runs/min (`429`). Blocked if managed policy disables webhooks.
 - **Issues & PRs**: Triggers automatically on new issues or PRs via **Settings → Source control & issues** (polled ~every minute; only items opened after the workflow first loads).
 
+## Usage limits and threads
+
+Code steps (`step` and `onEnd`) can read the server's cached subscription windows and inspect or wake existing threads without starting an agent turn:
+
+- `usage.limits()` returns known accounts and their windows (`kind`, `label`, `usedPercent`, `resetsAt`, `windowDurationMins`) from **Usage → Limits**.
+- `threads.list({ project?, status?, titleContains?, limit? })` returns active threads (`id`, `projectId`, `title`, `status`, `lastActivityAt`) filtered by project (id or folder path), status (one value or an array), and title substring.
+- `threads.send({ thread, text, key, project? })` queues a user message onto an existing thread. Re-running a step with the same `key` is idempotent and sends nothing new; optional `project` checks that the thread belongs to that project.
+
+Example: wake an idle thread when a weekly window is behind pace.
+
+```ts
+const {
+  workflow,
+  step,
+  skip,
+  every,
+  usage,
+  threads,
+  Tick,
+  UsageLimitAccount,
+  ThreadSummary,
+  ThreadSendResult,
+} = T3;
+
+workflow(
+  "pace-nudge",
+  { version: 1, payload: Tick, triggers: [every("1 hour")] },
+  Effect.fn(function* (tick, run) {
+    const accounts = yield* step(
+      "limits",
+      { returns: Schema.Array(UsageLimitAccount) },
+      usage.limits(),
+    );
+    const now = Date.parse(tick.scheduledAt);
+    const behindPace = accounts.some((account) =>
+      account.windows.some((window) => {
+        if (window.kind !== "weekly" || window.resetsAt === null) return false;
+        const durationMs = (window.windowDurationMins ?? 7 * 24 * 60) * 60_000;
+        const elapsedPercent =
+          ((durationMs - (Date.parse(window.resetsAt) - now)) / durationMs) * 100;
+        return window.usedPercent < elapsedPercent - 10;
+      }),
+    );
+    if (!behindPace) return yield* skip("on pace");
+
+    const idle = yield* step(
+      "idle-threads",
+      { returns: Schema.Array(ThreadSummary) },
+      threads.list({
+        project: "/home/me/app",
+        status: ["idle", "completed"],
+        titleContains: "backlog",
+        limit: 1,
+      }),
+    );
+    if (idle[0] === undefined) return yield* skip("no idle thread");
+
+    yield* step(
+      "wake",
+      { returns: ThreadSendResult },
+      threads.send({
+        thread: idle[0],
+        project: "/home/me/app",
+        text: "Weekly quota is behind pace. Pick up the next backlog item.",
+        key: `${run.id}/wake`,
+      }),
+    );
+  }),
+);
+```
+
 ## Follow runs, agent threads, and failures
 
 Open **Open workflows** from the command palette (web/desktop). **Needs you** lists the questions waiting on you and moves to the next one once you answer; **All runs** lists recent runs, along with any older ones that still need you. Either way, pick a run to answer its question right there (press a number, then Enter), open its linked issue or pull request with L, read its steps and agent threads, or resume or cancel it. J and K move through the list.
