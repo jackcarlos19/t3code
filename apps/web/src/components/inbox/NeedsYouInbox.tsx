@@ -586,7 +586,9 @@ export function NeedsYouInbox() {
                       item.kind === "thread-approval"
                         ? approvalRequestKindLabel(item.requestKind, resolve)
                         : item.kind === "thread-user-input"
-                          ? gt`Question`
+                          ? item.userOnly
+                            ? gt`Password or link`
+                            : gt`Question`
                           : item.kindLabel
                     }
                     onPick={() => pickKey(item.key)}
@@ -674,7 +676,12 @@ export function NeedsYouInbox() {
       {wide ? (
         <ShortcutLegend
           area={focusArea}
-          deciding={selected !== null && !pickedClosedElsewhere && !selected.disconnected}
+          deciding={
+            selected !== null &&
+            !pickedClosedElsewhere &&
+            !selected.disconnected &&
+            !(selected.kind === "thread-user-input" && selected.userOnly)
+          }
           selectedKind={selected !== null && !pickedClosedElsewhere ? selected.kind : null}
         />
       ) : null}
@@ -842,12 +849,16 @@ function ClosedItemNotice({
       <div className="flex flex-1 flex-col items-center justify-center gap-2.5 p-6 text-center">
         {reason === "archived" ? (
           <ArchiveIcon aria-hidden className="size-6 text-muted-foreground" />
+        ) : reason === "disconnected" ? (
+          <WifiOffIcon aria-hidden className="size-6 text-muted-foreground" />
         ) : (
           <CheckIcon aria-hidden className="size-6 text-success" />
         )}
         <p className="text-sm font-medium">
           {reason === "archived" ? (
             <T>This thread was archived.</T>
+          ) : reason === "disconnected" ? (
+            <T>Server disconnected.</T>
           ) : (
             <T>Already answered elsewhere.</T>
           )}
@@ -856,6 +867,11 @@ function ClosedItemNotice({
           {reason === "archived" ? (
             <T>
               <Var>{title}</Var> is no longer active, so nothing here needs your response.
+            </T>
+          ) : reason === "disconnected" ? (
+            <T>
+              <Var>{title}</Var> was waiting on this server. Reconnect to see whether it still
+              waits.
             </T>
           ) : (
             <T>

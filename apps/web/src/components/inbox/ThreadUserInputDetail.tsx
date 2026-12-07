@@ -2,21 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
-  buildPendingUserInputAnswers,
-  setPendingUserInputCustomAnswer,
-  togglePendingUserInputOptionSelection,
-  type PendingUserInputDraftAnswer,
-} from "@t3tools/client-runtime/state/pending-user-input";
-import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  seedUserInputDraftAnswers,
-  userInputDraftKey,
-} from "@t3tools/client-runtime/state/thread-requests";
+import { userInputDraftKey } from "@t3tools/client-runtime/state/thread-requests";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
-import { T, useGT, Var } from "gt-react";
+import { part, plural, T, useGT, Var } from "gt-react";
 import {
   ArrowLeftIcon,
   ChevronLeftIcon,
@@ -29,11 +20,10 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { m } from "../../i18n/messages";
 import { cn, isMacPlatform } from "../../lib/utils";
-import { derivePendingUserInputProgress } from "../../pendingUserInput";
-import {
-  usePendingUserInputAnswers,
-  usePendingUserInputQuestionIndex,
-} from "../../questionAttachments";
+import { useComposerDraftStore } from "../../composerDraftStore";
+import { usePendingUserInputQuestionIndex } from "../../questionAttachments";
+import { derivePendingUserInputs } from "../../session-logic";
+import { serverEnvironment } from "../../state/server";
 import { useThreadError, useThreadStatus } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
@@ -41,6 +31,13 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
+import {
+  readPendingUserInputDraft,
+  selectPendingUserInputOption,
+  submitPendingUserInput,
+  usePendingUserInputDraft,
+  writePendingUserInputCustomAnswer,
+} from "../chat/usePendingThreadRequests";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { CheckboxMark } from "../ui/checkbox";
@@ -50,8 +47,6 @@ import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
 import type { NeedsYouThreadUserInputItem } from "./needsYou.logic";
 import type { NeedsYouDetailHandle } from "./needsYouDetailHandle";
-
-const EMPTY_DRAFTS: Record<string, PendingUserInputDraftAnswer> = {};
 
 export function ThreadUserInputDetail({
   item,
@@ -88,17 +83,30 @@ export function ThreadUserInputDetail({
     reportFailure: false,
   });
 
-  const prompt =
-    pendingRequests?.userInputs.find((candidate) => candidate.requestId === item.requestId) ??
-    pendingRequests?.userInputs[0] ??
-    null;
+  const supportsQuestionAttachments =
+    useAtomValue(serverEnvironment.configValueAtom(item.environmentId)) !== null;
+  const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
+
+  const userInputs = derivePendingUserInputs(pendingRequests?.userInputs ?? []);
+  // A secret or link card is not one of the thread's questions.
+  const prompt = item.userOnly
+    ? null
+    : (userInputs.find((candidate) => candidate.requestId === item.requestId) ??
+      userInputs[0] ??
+      null);
   const requestKey = userInputDraftKey(
     item.environmentId,
     item.threadId,
     prompt?.requestId ?? item.requestId,
   );
-  const storedDrafts = usePendingUserInputAnswers((state) => state[requestKey] ?? EMPTY_DRAFTS);
-  const questionIndex = usePendingUserInputQuestionIndex((state) => state[requestKey] ?? 0);
+  const draftScope = {
+    environmentId: item.environmentId,
+    activeThreadId: item.threadId,
+    activePendingUserInput: prompt,
+    supportsQuestionAttachments,
+  };
+  const { activePendingProgress: progress, activePendingDraftAnswers } =
+    usePendingUserInputDraft(draftScope);
 
   const [armed, setArmed] = useState<{
     readonly questionId: string;
@@ -109,12 +117,6 @@ export function ThreadUserInputDetail({
   const inFlightRef = useRef(false);
   const customInputRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const seededDrafts: Record<string, PendingUserInputDraftAnswer> = prompt
-    ? seedUserInputDraftAnswers(prompt.questions, storedDrafts)
-    : storedDrafts;
-  const progress = prompt
-    ? derivePendingUserInputProgress(prompt.questions, seededDrafts, questionIndex)
-    : null;
   const activeQuestion = progress?.activeQuestion ?? null;
   const isResumable = prompt !== null && prompt.responseCapability !== "not_resumable";
   const canDecide =
@@ -126,6 +128,18 @@ export function ThreadUserInputDetail({
     activeQuestion?.options.find((option) => (option.value ?? option.label) === activeArmed) ??
     null;
 
+  const answerTarget = prompt
+    ? {
+        environmentId: item.environmentId,
+        threadId: item.threadId,
+        pendingInput: prompt,
+        composerDraftTarget: threadRef,
+      }
+    : null;
+  const activeDraft = activeQuestion ? activePendingDraftAnswers[activeQuestion.id] : undefined;
+  const attachmentCount = activeDraft?.attachmentCount ?? 0;
+  const attachmentsBlocked = activeDraft?.attachmentsBlocked === true;
+
   const setQuestionIndex = (nextIndex: number) => {
     setArmed(null);
     usePendingUserInputQuestionIndex.setState((existing) => ({
@@ -135,28 +149,19 @@ export function ThreadUserInputDetail({
   };
 
   const submitAnswers = async (answers: Record<string, unknown>) => {
-    if (!prompt || !canDecide || inFlightRef.current) return;
+    if (!answerTarget || !canDecide || inFlightRef.current) return;
     inFlightRef.current = true;
     setArmed(null);
     setError(null);
-    setSubmitting(true);
-    const result = await respondToUserInput({
-      environmentId: item.environmentId,
-      input: {
-        threadId: item.threadId,
-        requestId: prompt.requestId,
-        answers,
-      },
+    const result = await submitPendingUserInput({
+      ...answerTarget,
+      answers,
+      respond: respondToUserInput,
+      onError: setError,
+      onSending: setSubmitting,
     });
     inFlightRef.current = false;
-    setSubmitting(false);
-    if (result._tag === "Failure") {
-      if (isAtomCommandInterrupted(result)) return;
-      const failure = squashAtomCommandFailure(result);
-      setError(thrownErrorMessage(failure, m) ?? gt`Failed to submit answer.`);
-      return;
-    }
-    onResolved(item.key);
+    if (result?._tag === "Success") onResolved(item.key);
   };
 
   const handleDismiss = async () => {
@@ -183,49 +188,35 @@ export function ThreadUserInputDetail({
   };
 
   const commitOption = (optionValue: string, autoSubmitSingleSelect: boolean) => {
-    if (!prompt || !activeQuestion || !progress || !canDecide) return;
-    const nextDraftForQuestion = togglePendingUserInputOptionSelection(
-      activeQuestion,
-      seededDrafts[activeQuestion.id],
-      optionValue,
-    );
-    const nextDrafts = {
-      ...seededDrafts,
-      [activeQuestion.id]: nextDraftForQuestion,
-    };
-    usePendingUserInputAnswers.setState((existing) => ({
-      ...existing,
-      [requestKey]: {
-        ...existing[requestKey],
-        [activeQuestion.id]: nextDraftForQuestion,
-      },
-    }));
+    if (!answerTarget || !activeQuestion || !progress || !canDecide) return;
     setArmed(null);
     setError(null);
-    if (activeQuestion.multiSelect || !autoSubmitSingleSelect) return;
+    const taken = selectPendingUserInputOption({
+      ...answerTarget,
+      questionId: activeQuestion.id,
+      optionValue,
+      setComposerDraftPrompt,
+      toastThreadRef: null,
+    });
+    if (!taken || activeQuestion.multiSelect || !autoSubmitSingleSelect) return;
     if (progress.isLastQuestion) {
-      const answers = buildPendingUserInputAnswers(prompt.questions, nextDrafts);
-      if (answers !== null) void submitAnswers(answers);
+      const { activePendingResolvedAnswers } = readPendingUserInputDraft(draftScope);
+      if (activePendingResolvedAnswers) void submitAnswers(activePendingResolvedAnswers);
       return;
     }
     setQuestionIndex(progress.questionIndex + 1);
   };
 
   const handleCustomAnswerChange = (value: string) => {
-    if (!activeQuestion || !allowCustom) return;
+    if (!answerTarget || !activeQuestion || !allowCustom) return;
     setArmed(null);
     setError(null);
-    usePendingUserInputAnswers.setState((existing) => ({
-      ...existing,
-      [requestKey]: {
-        ...existing[requestKey],
-        [activeQuestion.id]: setPendingUserInputCustomAnswer(
-          activeQuestion,
-          existing[requestKey]?.[activeQuestion.id],
-          value,
-        ),
-      },
-    }));
+    writePendingUserInputCustomAnswer({
+      ...answerTarget,
+      questionId: activeQuestion.id,
+      value,
+      setComposerDraftPrompt,
+    });
   };
 
   const advanceOrSubmit = () => {
@@ -235,9 +226,9 @@ export function ThreadUserInputDetail({
       return true;
     }
     if (progress.isLastQuestion) {
-      const answers = buildPendingUserInputAnswers(prompt.questions, seededDrafts);
-      if (answers === null) return false;
-      void submitAnswers(answers);
+      const { activePendingResolvedAnswers } = readPendingUserInputDraft(draftScope);
+      if (!activePendingResolvedAnswers) return false;
+      void submitAnswers(activePendingResolvedAnswers);
       return true;
     }
     if (!progress.canAdvance) return false;
@@ -292,7 +283,8 @@ export function ThreadUserInputDetail({
     };
   });
 
-  const loading = pendingRequests === null && detailError === null && !item.disconnected;
+  const loading =
+    !item.userOnly && pendingRequests === null && detailError === null && !item.disconnected;
   const customActive = (progress?.customAnswer.trim().length ?? 0) > 0;
   const canSubmitOrAdvance =
     progress !== null &&
@@ -313,7 +305,7 @@ export function ThreadUserInputDetail({
           <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1 font-medium text-warning-foreground">
               <MessageCircleQuestionIcon aria-hidden className="size-3.5" />
-              <T>Question</T>
+              {item.userOnly ? <T>Password or link</T> : <T>Question</T>}
             </span>
             {item.projectName ? <span>{item.projectName}</span> : null}
             {item.branch ? <span className="font-mono">{item.branch}</span> : null}
@@ -339,6 +331,13 @@ export function ThreadUserInputDetail({
           {item.disconnected ? (
             <p role="status" className="text-sm text-muted-foreground">
               <T>Server disconnected. Reconnect to view this question and answer it.</T>
+            </p>
+          ) : item.userOnly ? (
+            <p role="status" className="text-sm">
+              <T>
+                This thread waits for a password or a sign-in link that only you can give. Open the
+                thread to provide it.
+              </T>
             </p>
           ) : loading ? (
             <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -422,7 +421,7 @@ export function ThreadUserInputDetail({
           <p className="text-xs text-muted-foreground">
             <T>Reconnect to answer this question.</T>
           </p>
-        ) : prompt !== null && !isResumable ? (
+        ) : item.userOnly || (prompt !== null && !isResumable) ? (
           <div className="flex items-center gap-2">
             <Button size="sm" variant="default" onClick={onOpenThread}>
               <T>Open thread</T>
@@ -489,6 +488,19 @@ export function ThreadUserInputDetail({
                 }
                 onChange={(event) => handleCustomAnswerChange(event.currentTarget.value)}
               />
+            ) : null}
+            {attachmentCount > 0 ? (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {attachmentsBlocked
+                  ? gt`Open the thread to finish or remove this question's attachments.`
+                  : gt`${plural(
+                      { count: attachmentCount },
+                      {
+                        one: part`${{ count: attachmentCount }} attachment goes with a typed answer.`,
+                        other: part`${{ count: attachmentCount }} attachments go with a typed answer.`,
+                      },
+                    )}`}
+              </p>
             ) : null}
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
               <div

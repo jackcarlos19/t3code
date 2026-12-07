@@ -16,7 +16,10 @@ import { page as browserPage, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+import { useComposerDraftStore } from "../../composerDraftStore";
+import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import {
+  questionAttachmentDraftId,
   usePendingUserInputAnswers,
   usePendingUserInputQuestionIndex,
 } from "../../questionAttachments";
@@ -48,6 +51,12 @@ const state = vi.hoisted(() => ({
 }));
 
 const canOperate = Atom.make(true);
+const serverConfig = Atom.make({});
+
+vi.mock(import("../../lib/attachmentUploadQueue"), async (original) => ({
+  ...(await original()),
+  refreshExpiredAttachmentUploads: async () => {},
+}));
 
 vi.mock(import("./needsYouState"), () => ({
   useNeedsYouCount: () => state.source.items.length,
@@ -109,6 +118,7 @@ vi.mock(import("../../state/server"), async (original) => {
     serverEnvironment: {
       ...actual.serverEnvironment,
       workflowRun: ((target: unknown) => target) as never,
+      configValueAtom: (() => serverConfig) as never,
       answerWorkflowQuestion: {
         ...actual.serverEnvironment.answerWorkflowQuestion,
         permissionAtom: () => canOperate,
@@ -175,6 +185,7 @@ function makeQuestionItem(
     threadTitle: title,
     branch: "feat/inbox",
     requestId: RuntimeRequestId.make(requestId),
+    userOnly: false,
     waitingSince: at(minute),
     disconnected: false,
   };
@@ -440,5 +451,128 @@ describe("NeedsYouInbox", () => {
     };
     await screen.rerender(<NeedsYouInbox />);
     await expect.element(screen.getByText("This thread was archived.")).toBeVisible();
+  });
+
+  const waitingQuestion = (threadId: string, requestId: string) => {
+    const item = makeQuestionItem(threadId, requestId, "Review the design", 1);
+    const ref = scopeThreadRef(environmentId, ThreadId.make(threadId));
+    state.source = { ...state.source, items: [item] };
+    state.pendingByThreadKey[scopedThreadKey(ref)] = {
+      approvals: [],
+      userInputs: [
+        {
+          requestId: RuntimeRequestId.make(requestId),
+          createdAt: at(1),
+          responseCapability: "live",
+          dismissible: false,
+          questions: [
+            {
+              id: "layout",
+              header: "Layout",
+              question: "Which layout should we keep?",
+              multiSelect: false,
+              options: [{ label: "Compact", description: "Dense rows" }],
+            },
+          ],
+        },
+      ],
+    };
+    return ref;
+  };
+
+  it("sends the files attached to a question along with the answer", async () => {
+    setup();
+    await using _ = await desktop();
+    const ref = waitingQuestion("t-files", "req-files");
+    const draft = questionAttachmentDraftId(
+      environmentId,
+      ref.threadId,
+      RuntimeRequestId.make("req-files"),
+      "layout",
+    );
+    useComposerDraftStore.getState().addImages(draft, [
+      {
+        type: "image",
+        id: "sketch",
+        name: "sketch.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+        previewUrl: "data:image/png;base64,AAAA",
+        file: new File(["abc"], "sketch.png", { type: "image/png" }),
+      },
+    ]);
+    useAttachmentUploadStore.setState({
+      uploadsByImageId: {
+        sketch: { status: "ready", environmentId, attachmentId: "uploaded-sketch" },
+      },
+    });
+
+    await using screen = await render(<NeedsYouInbox />);
+    await userEvent.type(screen.getByLabelText("Custom answer"), "Like the sketch");
+    await screen.getByRole("button", { name: "Submit answer" }).click();
+
+    await expect
+      .poll(() => state.userInputs)
+      .toMatchObject([
+        {
+          answers: { layout: "Like the sketch" },
+          attachmentsByQuestionId: { layout: [{ id: "uploaded-sketch", name: "sketch.png" }] },
+        },
+      ]);
+  });
+
+  it("keeps text typed before picking an option in the thread's draft", async () => {
+    setup();
+    await using _ = await desktop();
+    const ref = waitingQuestion("t-typed", "req-typed");
+
+    await using screen = await render(<NeedsYouInbox />);
+    await userEvent.type(screen.getByLabelText("Custom answer"), "Maybe a wider gutter");
+    await screen.getByRole("button", { name: /Compact/ }).click();
+
+    await expect.poll(() => state.userInputs).toMatchObject([{ answers: { layout: "Compact" } }]);
+    expect(useComposerDraftStore.getState().getComposerDraft(ref)?.prompt).toBe(
+      "Maybe a wider gutter",
+    );
+  });
+
+  it("shows a lost connection, not an answer, when a server drops with its question open", async () => {
+    setup();
+    await using _ = await desktop();
+    state.source = {
+      ...state.source,
+      workflowsEnabled: true,
+      items: [makeWorkflowItem("run-2", "Nightly build", 1)],
+    };
+    await using screen = await render(<NeedsYouInbox />);
+    await expect.element(screen.getByText("Ship release now?")).toBeVisible();
+
+    state.source = {
+      ...state.source,
+      items: [],
+      disconnectedEnvironments: [{ environmentId, label: "Laptop" }],
+      connectedEnvironmentIds: new Set(),
+    };
+    await screen.rerender(<NeedsYouInbox />);
+
+    await expect
+      .element(screen.getByText("Reconnect to see whether it still waits.", { exact: false }))
+      .toBeVisible();
+    expect(screen.getByText("Already answered elsewhere.").query()).toBeNull();
+  });
+
+  it("sends a password or link card to its thread instead of offering an answer", async () => {
+    setup();
+    await using _ = await desktop();
+    const card = makeQuestionItem("t-secret", "card-1", "Deploy preview", 1);
+    state.source = { ...state.source, items: [{ ...card, userOnly: true } as NeedsYouItem] };
+
+    await using screen = await render(<NeedsYouInbox />);
+
+    await expect
+      .element(screen.getByText("that only you can give", { exact: false }))
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: /Open thread/ }).last()).toBeVisible();
+    expect(screen.getByLabelText("Custom answer").query()).toBeNull();
   });
 });

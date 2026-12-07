@@ -60,6 +60,8 @@ export interface NeedsYouThreadUserInputItem extends NeedsYouItemBase {
   readonly threadTitle: string;
   readonly branch: string | null;
   readonly requestId: RuntimeRequestId;
+  /** A password or sign-in link card, which only the thread can take. */
+  readonly userOnly: boolean;
 }
 
 export interface NeedsYouWorkflowQuestionItem extends NeedsYouItemBase {
@@ -78,7 +80,7 @@ export type NeedsYouItem =
 
 export type NeedsYouThreadItem = NeedsYouThreadApprovalItem | NeedsYouThreadUserInputItem;
 
-export type NeedsYouClosedReason = "archived" | "answered-elsewhere";
+export type NeedsYouClosedReason = "archived" | "answered-elsewhere" | "disconnected";
 
 export interface ThreadShellNeedsYouContext {
   readonly projectName: string | null;
@@ -96,8 +98,8 @@ function isApprovalRequestKind(kind: string): kind is ProviderRequestKind {
 }
 
 /**
- * Derives the actionable Needs you item for a thread shell, or null when nothing on the thread
- * waits on the user for an in-place decision.
+ * Derives the Needs you item for a thread shell, or null when nothing on the thread waits on
+ * the user.
  */
 export function threadShellNeedsYouItem(
   thread: EnvironmentThreadShell,
@@ -112,9 +114,9 @@ export function threadShellNeedsYouItem(
   const waitingSince = DateTime.formatIso(pending.createdAt);
 
   if (pending.kind === "user_input") {
-    // Secret and link cards have no in-place question choices; coordinator agents answer child questions.
-    if (pending.userOnly === true) return null;
-    if (thread.lineage.relationshipToParent === "subagent") return null;
+    const userOnly = pending.userOnly === true;
+    // Coordinator agents answer child questions, but never secret and link cards.
+    if (!userOnly && thread.lineage.relationshipToParent === "subagent") return null;
     return {
       kind: "thread-user-input",
       key: `thread-input:${JSON.stringify([thread.environmentId, thread.id, pending.id])}`,
@@ -126,6 +128,7 @@ export function threadShellNeedsYouItem(
       threadTitle: thread.title,
       branch: thread.branch,
       requestId: pending.id,
+      userOnly,
       waitingSince,
       disconnected,
     };
@@ -271,15 +274,15 @@ export function resolvePickedClosedReason(
     readonly detailArchived?: boolean;
   },
 ): NeedsYouClosedReason {
+  // A server out of reach cannot say whether anyone answered.
+  if (options?.environmentConnected === false) return "disconnected";
   if (picked.kind === "workflow-question") return "answered-elsewhere";
   if (options?.detailArchived) return "archived";
   const shell = threadShellByKey.get(
     scopedThreadKey(scopeThreadRef(picked.environmentId, picked.threadId)),
   );
-  if (shell === undefined) {
-    // Active shells omit archived and deleted threads; disappearing on a connected server means archived/removed.
-    return options?.environmentConnected === false ? "answered-elsewhere" : "archived";
-  }
+  // Active shells omit archived and deleted threads.
+  if (shell === undefined) return "archived";
   if (shell.archivedAt !== null || shell.deletedAt !== null) {
     return "archived";
   }

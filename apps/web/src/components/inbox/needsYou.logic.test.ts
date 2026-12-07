@@ -222,7 +222,20 @@ describe("needsYou.logic", () => {
       projectName: "Alpha",
     });
     expect(threadShellNeedsYouItem(archivedThread, context)).toBeNull();
-    expect(threadShellNeedsYouItem(secretCardThread, context)).toBeNull();
+    // Password and sign-in link cards wait on the person too, even on a subagent.
+    expect(threadShellNeedsYouItem(secretCardThread, context)).toMatchObject({
+      kind: "thread-user-input",
+      userOnly: true,
+    });
+    expect(
+      threadShellNeedsYouItem(
+        makeThreadShell("t-sub-secret", {
+          relationshipToParent: "subagent",
+          pendingRuntimeRequest: secretCardThread.source.pendingRuntimeRequest!,
+        }),
+        context,
+      ),
+    ).toMatchObject({ userOnly: true });
     expect(threadShellNeedsYouItem(subagentQuestion, context)).toBeNull();
     expect(threadShellNeedsYouItem(subagentApproval, context)).toMatchObject({
       kind: "thread-approval",
