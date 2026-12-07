@@ -55,7 +55,8 @@ Enable **Settings → Source control & issues → Automatically pull** to fast-f
 Turn on **Settings → Threads → Walled projects** to keep each project's agents inside their own project. A walled agent sees and acts only on its own project's threads, tasks and schedules. When it asks for anything else, T3 Code refuses the tool call, tells the agent to report to the hub project instead, and shows the refusal in the agent's thread.
 
 - **Scope**: Turn it on for every project at once, or override it per project (web, desktop, and mobile).
-- **Hub project**: Choose one **Hub project** per environment (web and desktop). Its agents read and message every walled project. Walled agents can send the hub's threads a message, but cannot read them.
+- **Hub project**: Choose one **Hub project** per environment (web and desktop). Its agents read and message every walled project. Walled agents can queue a message to a hub thread whose id they were given, but cannot read, steer or restart it.
+- **When in doubt, refused**: A walled agent cannot use a link, URL or id that T3 Code cannot place in its own project, and cannot delete its own project.
 - **What stays open**: Your own use of T3 Code is never walled, and neither are MCP clients that connect from outside or from a linked environment. Walls govern what agents do through T3 Code's tools; they are not a file-system sandbox.
 
 ## Scheduled tasks and webhooks

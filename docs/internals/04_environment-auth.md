@@ -59,7 +59,11 @@ model.
   `McpToolAccess.toLayer` call also states every tool's reach past its calling project, and
   [`McpWall`](../../apps/server/src/mcp/McpWall.ts) checks it, plus every thread and project id in
   the parameters, before each handler runs, so a walled project's agents cannot leave it through any
-  tool. A tool missing from that table is treated as reaching every project. A workflow run
+  tool. A tool missing from that table is treated as reaching every project. A tool that finds its
+  work by URL, repository or retry key resolves it in its table entry with the lookup its handler
+  uses. The wall fails closed: a target it cannot place (an unknown or deleted id, or an
+  unresolved link or URL) is refused, and so is a caller whose thread or project is gone, since
+  deleting a project also clears its override. A workflow run
   picks its own modes, so only a caller at the broadest mode a thread may run in here (full access,
   or an administrator's ceiling below it) can start or change runs, change what workflows store, or
   read webhook paths. Narrower callers can still read runs.
