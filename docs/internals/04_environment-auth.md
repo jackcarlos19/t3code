@@ -55,7 +55,11 @@ model.
   `mcp-client` sessions (except the read-only thread relay and client-pairing routes restricted to
   [peer links](./05_remote.md#peer-links)). Every MCP tool must statically declare its access level in
   [`McpToolAccess.ts`](../../apps/server/src/mcp/McpToolAccess.ts), and thread-only tools must still
-  refuse outside callers in handlers—hiding from tool listings is only discovery. A workflow run
+  refuse outside callers in handlers—hiding from tool listings is only discovery. Each toolkit's
+  `McpToolAccess.toLayer` call also states every tool's reach past its calling project, and
+  [`McpWall`](../../apps/server/src/mcp/McpWall.ts) checks it, plus every thread and project id in
+  the parameters, before each handler runs, so a walled project's agents cannot leave it through any
+  tool. A tool missing from that table is treated as reaching every project. A workflow run
   picks its own modes, so only a caller at the broadest mode a thread may run in here (full access,
   or an administrator's ceiling below it) can start or change runs, change what workflows store, or
   read webhook paths. Narrower callers can still read runs.
