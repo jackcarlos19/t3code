@@ -57,6 +57,7 @@ Turn on **Settings → Threads → Walled projects** to keep each project's agen
 - **Scope**: Turn it on for every project at once, or override it per project (web, desktop, and mobile).
 - **Hub project**: Choose one **Hub project** per environment (web and desktop). Its agents read and message every walled project. Walled agents can queue a message to a hub thread whose id they were given, but cannot read, steer or restart it.
 - **When in doubt, refused**: A walled agent cannot use a link, URL or id that T3 Code cannot place in its own project, and cannot delete its own project.
+- **Pull requests stay with their repository**: A walled project reads pull requests only through its own repositories. One from another project's repository does not load in the walled project's threads, even for you; open it from the project it belongs to.
 - **What stays open**: Your own use of T3 Code is never walled, and neither are MCP clients that connect from outside or from a linked environment. Walls govern what agents do through T3 Code's tools; they are not a file-system sandbox.
 
 ## Scheduled tasks and webhooks
