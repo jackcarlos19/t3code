@@ -7,7 +7,9 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { FeedbackToolkit } from "./tools.ts";
 
-export const layer = McpToolAccess.toLayer(FeedbackToolkit, {
+const walls = { t3_feedback: "own" } satisfies McpToolAccess.Walls<typeof FeedbackToolkit.tools>;
+
+export const layer = McpToolAccess.toLayer(FeedbackToolkit, walls, {
   t3_feedback: McpToolAccess.writes((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;

@@ -17,7 +17,12 @@ const refused = (error: Workflows.WorkflowError) => invalid(error.message);
 const isRead = (action: string): action is (typeof WORKFLOW_READ_ACTIONS)[number] =>
   (WORKFLOW_READ_ACTIONS as ReadonlyArray<string>).includes(action);
 
-export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
+const walls = {
+  // A run's definition picks the projects its agents work in.
+  t3_workflow: "beyond",
+} satisfies McpToolAccess.Walls<typeof WorkflowToolkit.tools>;
+
+export const layer = McpToolAccess.toLayer(WorkflowToolkit, walls, {
   t3_workflow: McpToolAccess.either(
     (input) => isRead(input.action),
     McpToolAccess.reads((input) =>

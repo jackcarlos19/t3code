@@ -42,6 +42,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
+import { layerNoWalls } from "../../McpToolAccess.testkit.ts";
 
 const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
@@ -243,6 +244,7 @@ it.effect(
         const toolkit = yield* ProjectToolkit.pipe(
           Effect.provide(
             McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+              Layer.provide(layerNoWalls),
               Layer.provide(dependencies),
             ),
           ),
@@ -378,6 +380,7 @@ it.effect("a launch steps an inherited mode down to the provider's, and refuses 
       const toolkit = yield* ProjectToolkit.pipe(
         Effect.provide(
           McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(layerNoWalls),
             Layer.provide(dependencies),
           ),
         ),
@@ -430,7 +433,10 @@ it.effect("a worker launched by a thread starts with that thread's tool override
     });
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(layerNoWalls),
+          Layer.provide(dependencies),
+        ),
       ),
     );
     yield* toolkit
@@ -490,7 +496,10 @@ it.effect("a launch with a model its provider does not advertise creates no thre
     });
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(layerNoWalls),
+          Layer.provide(dependencies),
+        ),
       ),
     );
     const launchWith = (instanceId: string, model: string) =>
@@ -578,6 +587,7 @@ it.effect("only a full-access client may pick the agent's own mode at launch", (
         const toolkit = yield* ProjectToolkit.pipe(
           Effect.provide(
             McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+              Layer.provide(layerNoWalls),
               Layer.provide(dependencies),
             ),
           ),
@@ -622,7 +632,10 @@ it.effect("a launch retried with the same clientRequestId replays the first one"
     });
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(layerNoWalls),
+          Layer.provide(dependencies),
+        ),
       ),
     );
     const launch = (clientRequestId: string | undefined) =>
@@ -683,7 +696,10 @@ it.effect("a launch binds only an existing checkout that is one of the project's
     }
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(layerNoWalls),
+          Layer.provide(dependencies),
+        ),
       ),
     );
     const launchInto = (worktreePath: string, clientRequestId?: string) =>
@@ -788,7 +804,10 @@ it.effect("a launch into a new worktree creates nothing when its base ref has no
     });
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(layerNoWalls),
+          Layer.provide(dependencies),
+        ),
       ),
     );
     const launchFrom = (baseRef: string, branch?: string) =>
@@ -849,6 +868,7 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
       const toolkit = yield* ProjectToolkit.pipe(
         Effect.provide(
           McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(layerNoWalls),
             Layer.provide(dependencies),
           ),
         ),
@@ -914,6 +934,7 @@ it.effect("a defaulted worktree launch stays shared only when Git says HEAD has 
       const toolkit = yield* ProjectToolkit.pipe(
         Effect.provide(
           McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(layerNoWalls),
             Layer.provide(dependencies),
           ),
         ),
@@ -943,7 +964,10 @@ it.effect("a client that is not a linked environment cannot import a thread", ()
     });
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(layerNoWalls),
+          Layer.provide(dependencies),
+        ),
       ),
     );
     const result = yield* toolkit
@@ -1006,7 +1030,10 @@ it.effect("a client launches with the fallback for an exhausted default", () =>
     });
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(layerNoWalls),
+          Layer.provide(dependencies),
+        ),
       ),
     );
     const result = yield* toolkit
@@ -1061,7 +1088,10 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
     );
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(layerNoWalls),
+          Layer.provide(dependencies),
+        ),
       ),
     );
 

@@ -23,6 +23,7 @@ import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
+import { toLayerOwn, layerNoWalls } from "../mcp/McpToolAccess.testkit.ts";
 
 const Result = Schema.Struct({ modes: Schema.String });
 const toolkit = Toolkit.make(
@@ -116,7 +117,7 @@ it.effect.each([false])(
             return { modes: `${ceiling.runtimeMode}/${ceiling.interactionMode}` };
           }),
         );
-        const handlers = McpToolAccess.toLayer(toolkit, {
+        const handlers = toLayerOwn(toolkit, {
           probe: McpToolAccess.reads(() => modes),
           refuse: McpToolAccess.reads(() => Effect.fail(refusal)),
           hold: McpToolAccess.reads(() =>
@@ -127,7 +128,10 @@ it.effect.each([false])(
           ),
         });
         const box = descriptorOf("environment-box", "Box");
-        const b = yield* servePeer(box, McpHttpServer.toolkitRegistration(toolkit, handlers));
+        const b = yield* servePeer(
+          box,
+          McpHttpServer.toolkitRegistration(toolkit, handlers).pipe(Layer.provide(layerNoWalls)),
+        );
         const context = yield* Layer.build(
           layerLinkingEnvironment(descriptorOf("environment-a", "A")),
         );
@@ -166,13 +170,16 @@ it.effect.each([false])(
 it.effect("keeps the expiry the peer answers with, so a used link outlives its first 30 days", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const handlers = McpToolAccess.toLayer(toolkit, {
+      const handlers = toLayerOwn(toolkit, {
         probe: McpToolAccess.reads(() => Effect.succeed({ modes: "" })),
         hold: McpToolAccess.reads(() => Effect.succeed({ modes: "" })),
         refuse: McpToolAccess.reads(() => Effect.fail(refusal)),
       });
       const box = descriptorOf("environment-box", "Box");
-      const b = yield* servePeer(box, McpHttpServer.toolkitRegistration(toolkit, handlers));
+      const b = yield* servePeer(
+        box,
+        McpHttpServer.toolkitRegistration(toolkit, handlers).pipe(Layer.provide(layerNoWalls)),
+      );
       const context = yield* Layer.build(
         layerLinkingEnvironment(descriptorOf("environment-a", "A")),
       );

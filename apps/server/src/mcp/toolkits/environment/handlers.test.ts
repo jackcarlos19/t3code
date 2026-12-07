@@ -24,7 +24,7 @@ import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
+import { liveThreadShell, layerNoWalls } from "../../McpToolAccess.testkit.ts";
 import * as EnvironmentHandlers from "./handlers.ts";
 import { EnvironmentToolkit } from "./tools.ts";
 
@@ -146,6 +146,7 @@ it.effect("t3_mcp_server_update saves a secretRef as a secret and never shows it
   }).pipe(
     Effect.provide(
       McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provide(layerNoWalls),
         Layer.provideMerge(
           layerEnvironment({
             getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
@@ -183,6 +184,7 @@ it.effect("t3_mcp_server_update refuses to keep a secret across a change of tran
   }).pipe(
     Effect.provide(
       McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provide(layerNoWalls),
         Layer.provideMerge(
           layerEnvironment({
             getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
@@ -239,6 +241,7 @@ it.effect("t3_mcp_server_update with projectId switches the environment's server
   }).pipe(
     Effect.provide(
       McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provide(layerNoWalls),
         Layer.provideMerge(
           layerEnvironment({
             getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),

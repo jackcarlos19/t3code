@@ -31,8 +31,16 @@ export function resolveAttachmentReferences(
   });
 }
 
+const walls = {
+  t3_attachment_prepare_upload: "own",
+  t3_attachment_discard: "own",
+  // Sending with attachments is messaging, which walled agents may do to the hub.
+  t3_thread_send_attachments: "message",
+} satisfies McpToolAccess.Walls<typeof AttachmentToolkit.tools>;
+
 export const layer = McpToolAccess.toLayer(
   AttachmentToolkit,
+  walls,
   Effect.gen(function* () {
     const assetSigner = yield* AssetSigner.AssetSigner;
     const uploadOwners = yield* PendingUploadOwners.PendingUploadOwners;

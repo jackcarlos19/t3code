@@ -281,7 +281,15 @@ const access = Effect.gen(function* () {
     });
   return { ...context, descriptor, settings: yield* Settings.ServerSettingsService };
 });
-export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
+const walls = {
+  t3_environment_read: "own",
+  // Preferences and servers without a project apply to every project.
+  t3_environment_preferences_update: "beyond",
+  t3_mcp_servers_read: "own",
+  t3_mcp_server_update: ({ projectId }) => (projectId === undefined ? "beyond" : "own"),
+} satisfies McpToolAccess.Walls<typeof EnvironmentToolkit.tools>;
+
+export const layer = McpToolAccess.toLayer(EnvironmentToolkit, walls, {
   t3_environment_read: McpToolAccess.reads(() =>
     Effect.gen(function* () {
       const { descriptor, settings } = yield* access;

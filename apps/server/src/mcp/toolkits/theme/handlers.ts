@@ -10,7 +10,13 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { unavailable } from "../../threadAccess.ts";
 import { ThemeToolkit } from "./tools.ts";
 
-export const layer = McpToolAccess.toLayer(ThemeToolkit, {
+const walls = {
+  t3_theme_read: "own",
+  // The app's look is shared by every project.
+  t3_theme_set: "beyond",
+} satisfies McpToolAccess.Walls<typeof ThemeToolkit.tools>;
+
+export const layer = McpToolAccess.toLayer(ThemeToolkit, walls, {
   t3_theme_read: McpToolAccess.reads(({ themeId }) =>
     Effect.gen(function* () {
       const themes = yield* EnvironmentTheme.EnvironmentThemeService;

@@ -1535,4 +1535,26 @@ const make = Effect.gen(function* () {
   } satisfies McpToolAccess.Handlers<typeof PullRequestsToolkit.tools>;
 });
 
-export const layer = McpToolAccess.toLayer(PullRequestsToolkit, make);
+// Pull requests live on the calling thread's forge; a named thread is checked like any other.
+const walls = {
+  link_pull_request: "own",
+  link_pull_requests: "own",
+  unlink_pull_request: "own",
+  unlink_pull_requests: "own",
+  list_thread_pull_requests: "own",
+  watch_pull_request: "own",
+  unwatch_pull_request: "own",
+  write_pull_request_guides: "own",
+  read_pull_request_guide: "own",
+  pull_request_read: "own",
+  pull_request_list: "own",
+  pull_request_create: "own",
+  pull_request_update: "own",
+  pull_request_respond: "own",
+  pull_request_review: "own",
+  pull_request_merge: "own",
+  ci_logs: "own",
+  ci_rerun: "own",
+} satisfies McpToolAccess.Walls<typeof PullRequestsToolkit.tools>;
+
+export const layer = McpToolAccess.toLayer(PullRequestsToolkit, walls, make);

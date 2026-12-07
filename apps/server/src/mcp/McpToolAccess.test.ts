@@ -21,7 +21,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
-import { liveThreadShell } from "./McpToolAccess.testkit.ts";
+import { liveThreadShell, layerNoWalls, toLayerOwn } from "./McpToolAccess.testkit.ts";
 
 const supervisedThreadId = ThreadId.make("thread:supervised");
 const planThreadId = ThreadId.make("thread:plan");
@@ -156,18 +156,18 @@ const probeHandlers: McpToolAccess.Handlers<typeof ProbeToolkit.tools> = {
   writes_environment: McpToolAccess.writesEnvironment(() => ran),
   writes_owner_work: McpToolAccess.writesOwnerWork("drive owner work", () => ran),
 };
-const layerProbeHandlers = McpToolAccess.toLayer(ProbeToolkit, probeHandlers);
+const layerProbeHandlers = toLayerOwn(ProbeToolkit, probeHandlers);
 
 const unchecked = () => ran;
 
 // `@ts-expect-error` fails the build if one ever compiles. Never called.
 export const refusedAtCompileTime = () => {
-  McpToolAccess.toLayer(ProbeToolkit, {
+  toLayerOwn(ProbeToolkit, {
     ...probeHandlers,
     // @ts-expect-error a handler that skips its declaration
     reads: unchecked,
   });
-  McpToolAccess.toLayer(ProbeToolkit, {
+  toLayerOwn(ProbeToolkit, {
     ...probeHandlers,
     // @ts-expect-error a declaration's fields copied onto an unchecked handler
     reads: Object.assign(
@@ -196,11 +196,12 @@ export const refusedAtCompileTime = () => {
       writes_environment: unchecked,
       writes_owner_work: unchecked,
     }),
-  );
+  ).pipe(Layer.provide(layerNoWalls));
 };
 
 const probeServer = (threads: Layer.Layer<ThreadManagement.ThreadManagementService>) =>
   McpHttpServer.toolkitRegistration(ProbeToolkit, layerProbeHandlers).pipe(
+    Layer.provide(layerNoWalls),
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provideMerge(threads),
   );
@@ -367,7 +368,7 @@ const ranHere = <P extends object>(params: P) =>
 
 const linkedProbeServer = McpHttpServer.toolkitRegistration(
   LinkedProbeToolkit,
-  McpToolAccess.toLayer(LinkedProbeToolkit, {
+  toLayerOwn(LinkedProbeToolkit, {
     reads: McpToolAccess.reads(ranHere),
     writes: McpToolAccess.writes(ranHere),
     writes_with_capability: McpToolAccess.writesWithCapability(ranHere),
@@ -376,6 +377,7 @@ const linkedProbeServer = McpHttpServer.toolkitRegistration(
     writes_environment: McpToolAccess.writesEnvironment(ranHere),
   }),
 ).pipe(
+  Layer.provide(layerNoWalls),
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(
     Layer.mock(ThreadManagement.ThreadManagementService)({
@@ -443,7 +445,7 @@ it.effect("runs two history reads at a time, so a burst leaves SQLite readers fo
     const built = yield* HistoryToolkit.pipe(
       Effect.provide(
         McpToolAccess.HandlersLayer.layer(
-          McpToolAccess.toLayer(HistoryToolkit, {
+          toLayerOwn(HistoryToolkit, {
             reads: McpToolAccess.readsHistory(() =>
               Effect.gen(function* () {
                 mostRunning = Math.max(mostRunning, ++running);
@@ -454,7 +456,7 @@ it.effect("runs two history reads at a time, so a burst leaves SQLite readers fo
               }),
             ),
           }),
-        ),
+        ).pipe(Layer.provide(layerNoWalls)),
       ),
     );
     yield* Effect.forEach(
@@ -480,7 +482,9 @@ it.effect.each(["reads_as_caller", "acts_as_caller"] as const)(
         .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption));
       expect(result).toMatchObject({ code: "thread_credential_required" });
     }).pipe(
-      Effect.provide(McpToolAccess.HandlersLayer.layer(layerProbeHandlers)),
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(layerProbeHandlers).pipe(Layer.provide(layerNoWalls)),
+      ),
       Effect.provideService(McpInvocationContext.McpInvocationContext, fullAccessClient),
       Effect.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
     ),
@@ -491,10 +495,10 @@ it.effect("refuses to build a thread-bound tool that outside clients would be of
     const CallerToolkit = Toolkit.make(Tool.make("reads_as_caller", probe));
     const built = yield* Layer.build(
       McpToolAccess.HandlersLayer.layer(
-        McpToolAccess.toLayer(CallerToolkit, {
+        toLayerOwn(CallerToolkit, {
           reads_as_caller: McpToolAccess.readsAsCaller(() => ran),
         }),
-      ),
+      ).pipe(Layer.provide(layerNoWalls)),
     ).pipe(Effect.scoped, Effect.exit);
     expect(Exit.isFailure(built) && Cause.pretty(built.cause)).toContain(
       "reads_as_caller acts as its calling thread",

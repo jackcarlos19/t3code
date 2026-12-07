@@ -318,4 +318,16 @@ const make = Effect.gen(function* () {
   } satisfies McpToolAccess.Handlers<typeof IssuesToolkit.tools>;
 });
 
-export const layer = McpToolAccess.toLayer(IssuesToolkit, make);
+// Issues live on the calling thread's forge; a named project or thread is checked like any other.
+const walls = {
+  list_issues: "own",
+  read_issue: "own",
+  create_issue: "own",
+  comment_on_issue: "own",
+  set_issue_state: "own",
+  link_issue: "own",
+  unlink_issue: "own",
+  list_thread_issues: "own",
+} satisfies McpToolAccess.Walls<typeof IssuesToolkit.tools>;
+
+export const layer = McpToolAccess.toLayer(IssuesToolkit, walls, make);

@@ -55,4 +55,11 @@ const handlers = {
   ),
 } satisfies McpToolAccess.Handlers<typeof WorktreeToolkit.tools>;
 
-export const layer = McpToolAccess.toLayer(WorktreeToolkit, handlers);
+const walls = {
+  // The calling thread's own checkout; a named thread is checked like any other.
+  t3_worktree_handoff: "own",
+  t3_worktree_status: "own",
+  t3_worktree_list: "own",
+} satisfies McpToolAccess.Walls<typeof WorktreeToolkit.tools>;
+
+export const layer = McpToolAccess.toLayer(WorktreeToolkit, walls, handlers);

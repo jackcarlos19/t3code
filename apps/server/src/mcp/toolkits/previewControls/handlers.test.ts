@@ -22,6 +22,7 @@ import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import * as PreviewControlsHandlers from "./handlers.ts";
 import { PreviewControlsToolkit } from "./tools.ts";
+import { layerNoWalls } from "../../McpToolAccess.testkit.ts";
 
 it.effect.each([
   { name: "project opt-in", globalAccess: false, projectAccess: true },
@@ -75,6 +76,7 @@ it.effect.each([
     const toolkit = yield* PreviewControlsToolkit.pipe(
       Effect.provide(
         McpToolAccess.HandlersLayer.layer(PreviewControlsHandlers.layer).pipe(
+          Layer.provide(layerNoWalls),
           Layer.provide(layerDependencies),
         ),
       ),

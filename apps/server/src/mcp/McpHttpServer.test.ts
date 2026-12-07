@@ -74,6 +74,7 @@ import { PreviewToolkit } from "./toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
+import { layerNoWalls, toLayerOwn } from "./McpToolAccess.testkit.ts";
 
 const environmentId = EnvironmentId.make("environment-mcp-test");
 const threadId = ThreadId.make("thread-mcp-test");
@@ -104,6 +105,7 @@ const client = McpSchema.McpServerClient.of({
   getClient: Effect.die("unused"),
 });
 const layerTest = McpHttpServer.layerPreviewToolkit.pipe(
+  Layer.provide(layerNoWalls),
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
   Layer.provideMerge(PreviewAutomationBroker.layer),
@@ -203,7 +205,7 @@ const layerRecordingTools = (calls: Array<unknown>) => {
   );
   return McpHttpServer.toolkitRegistration(
     RecordingToolkit,
-    McpToolAccess.toLayer(RecordingToolkit, {
+    toLayerOwn(RecordingToolkit, {
       delegate_task: record,
       t3_thread_list: record,
       t3_thread_read: record,
@@ -215,6 +217,7 @@ const layerRecordingTools = (calls: Array<unknown>) => {
       t3_thread_launch: record,
     }),
   ).pipe(
+    Layer.provide(layerNoWalls),
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(
       Layer.mergeAll(
@@ -676,7 +679,7 @@ it.effect(
         const layerServer = McpHttpServer.layerMcpTransport(
           McpHttpServer.toolkitRegistration(
             AskToolkit,
-            McpToolAccess.toLayer(AskToolkit, {
+            toLayerOwn(AskToolkit, {
               ask: McpToolAccess.reads(() =>
                 Effect.sync(() => runs++).pipe(
                   Effect.andThen(
@@ -690,7 +693,7 @@ it.effect(
                 ),
               ),
             }),
-          ),
+          ).pipe(Layer.provide(layerNoWalls)),
         ).pipe(
           Layer.provide(ServerSettings.layerTest()),
           Layer.provide(
@@ -805,10 +808,10 @@ it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize f
       const layerServer = McpHttpServer.layerMcpTransport(
         McpHttpServer.toolkitRegistration(
           ProbeToolkit,
-          McpToolAccess.toLayer(ProbeToolkit, {
+          toLayerOwn(ProbeToolkit, {
             probe: McpToolAccess.reads(() => Effect.succeed({ ok: true })),
           }),
-        ),
+        ).pipe(Layer.provide(layerNoWalls)),
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(
@@ -967,7 +970,7 @@ it.effect("admits provider and OAuth client credentials and points only clients 
       const serverLayer = McpHttpServer.layerMcpTransport(
         McpHttpServer.toolkitRegistration(
           ProbeToolkit,
-          McpToolAccess.toLayer(ProbeToolkit, {
+          toLayerOwn(ProbeToolkit, {
             probe: McpToolAccess.reads(() =>
               McpInvocationContext.McpInvocationContext.pipe(
                 Effect.tap((scope) => Effect.sync(() => seen.push(scope))),
@@ -975,7 +978,7 @@ it.effect("admits provider and OAuth client credentials and points only clients 
               ),
             ),
           }),
-        ),
+        ).pipe(Layer.provide(layerNoWalls)),
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(
@@ -1225,7 +1228,7 @@ it.effect("gives outside clients an upload URL on the origin their request reach
         issuedAt: 1,
       };
       const serverLayer = McpHttpServer.layerMcpTransport(
-        McpHttpServer.layerAttachmentToolkit,
+        McpHttpServer.layerAttachmentToolkit.pipe(Layer.provide(layerNoWalls)),
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
@@ -1349,11 +1352,11 @@ it.effect("hides tools for links and refuses another environment while the beta 
       const serverLayer = McpHttpServer.layerMcpTransport(
         McpHttpServer.toolkitRegistration(
           LinksToolkit,
-          McpToolAccess.toLayer(LinksToolkit, {
+          toLayerOwn(LinksToolkit, {
             links: McpToolAccess.reads(() => Effect.succeed({ links: 0 })),
             where: McpToolAccess.reads(() => Effect.succeed({ ranIn: "here" })),
           }),
-        ),
+        ).pipe(Layer.provide(layerNoWalls)),
       ).pipe(
         Layer.provide(Layer.succeedContext(settingsContext)),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
@@ -1463,8 +1466,10 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
       const settings = Context.get(settingsContext, ServerSettings.ServerSettingsService);
       const serverLayer = McpHttpServer.layerMcpTransport(
         Layer.mergeAll(
-          McpHttpServer.toolkitRegistration(FeedbackToolkit, FeedbackHandlers.layer),
-          McpHttpServer.layerToolSearch,
+          McpHttpServer.toolkitRegistration(FeedbackToolkit, FeedbackHandlers.layer).pipe(
+            Layer.provide(layerNoWalls),
+          ),
+          McpHttpServer.layerToolSearch.pipe(Layer.provide(layerNoWalls)),
         ),
       ).pipe(
         Layer.provide(Layer.succeedContext(settingsContext)),
@@ -1591,7 +1596,7 @@ it.effect(
           ["noForgeToken", scopeFor("noForgeToken", false)],
         ]);
         const serverLayer = McpHttpServer.layerMcpTransport(
-          McpHttpServer.layerPullRequestsToolkit,
+          McpHttpServer.layerPullRequestsToolkit.pipe(Layer.provide(layerNoWalls)),
         ).pipe(
           Layer.provide(ServerSettings.layerTest()),
           Layer.provide(
@@ -1706,7 +1711,7 @@ it.effect("admits an MCP request while the thread's forge lookup has not answere
         issuedAt: 1,
       };
       const serverLayer = McpHttpServer.layerMcpTransport(
-        McpHttpServer.layerPullRequestsToolkit,
+        McpHttpServer.layerPullRequestsToolkit.pipe(Layer.provide(layerNoWalls)),
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(
@@ -1794,7 +1799,7 @@ it.effect(
         const serverLayer = McpHttpServer.layerMcpTransport(
           McpHttpServer.toolkitRegistration(
             StartsToolkit,
-            McpToolAccess.toLayer(StartsToolkit, {
+            toLayerOwn(StartsToolkit, {
               starts: McpToolAccess.startsThreads(
                 (input) => input,
                 (_, modes) =>
@@ -1802,7 +1807,7 @@ it.effect(
                 "stamped",
               ),
             }),
-          ),
+          ).pipe(Layer.provide(layerNoWalls)),
         ).pipe(
           Layer.provide(ServerSettings.layerTest()),
           Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
@@ -1971,7 +1976,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         Layer.mergeAll(
           McpHttpServer.toolkitRegistration(
             OptionalToolkit,
-            McpToolAccess.toLayer(OptionalToolkit, {
+            toLayerOwn(OptionalToolkit, {
               delegate_task: reads,
               preview_open: reads,
               schedule_task: reads,
@@ -1979,9 +1984,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               small_budget_tool: reads,
               disabled_secret: reads,
             }),
-          ),
-          McpHttpServer.layerDeviceToolkit,
-          McpHttpServer.layerToolSearch,
+          ).pipe(Layer.provide(layerNoWalls)),
+          McpHttpServer.layerDeviceToolkit.pipe(Layer.provide(layerNoWalls)),
+          McpHttpServer.layerToolSearch.pipe(Layer.provide(layerNoWalls)),
         ),
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),

@@ -482,10 +482,25 @@ function pngDimensions(png: Uint8Array): { width: number; height: number } {
     : { width: 0, height: 0 };
 }
 
+// Devices belong to the environment, not to a project's work.
+const walls = {
+  device_list: "own",
+  device_open: "own",
+  device_screenshot: "own",
+  device_close: "own",
+} satisfies McpToolAccess.Walls<typeof DeviceToolkit.tools>;
+
 const { device_screenshot, ...standardHandlers } = handlers;
+const { device_screenshot: screenshotWall, ...standardWalls } = walls;
 
-export const layerStandard = McpToolAccess.toLayer(DeviceStandardToolkit, standardHandlers);
+export const layerStandard = McpToolAccess.toLayer(
+  DeviceStandardToolkit,
+  standardWalls,
+  standardHandlers,
+);
 
-export const layerScreenshot = McpToolAccess.toLayer(DeviceScreenshotToolkit, {
-  device_screenshot,
-});
+export const layerScreenshot = McpToolAccess.toLayer(
+  DeviceScreenshotToolkit,
+  { device_screenshot: screenshotWall },
+  { device_screenshot },
+);

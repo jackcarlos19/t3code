@@ -13,6 +13,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import type { Tool, Toolkit } from "effect/ai";
+
+import * as McpToolAccess from "./McpToolAccess.ts";
+import * as McpWall from "./McpWall.ts";
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 
@@ -100,3 +104,22 @@ export const idleThreadProjection = (
     updatedAt: shell.updatedAt,
   };
 };
+
+/** For toolkit tests that never wall a caller in; `McpWall.test.ts` drives the real wall. */
+export const layerNoWalls = Layer.succeed(
+  McpWall.McpWall,
+  McpWall.McpWall.of({ check: () => Effect.void }),
+);
+
+/** `McpToolAccess.toLayer` for a test toolkit whose tools all act only on their caller. */
+export const toLayerOwn = <Tools extends Record<string, Tool.Any>, EX = never, RX = never>(
+  toolkit: Toolkit.Toolkit<Tools>,
+  build: McpToolAccess.Handlers<Tools> | Effect.Effect<McpToolAccess.Handlers<Tools>, EX, RX>,
+) =>
+  McpToolAccess.toLayer(
+    toolkit,
+    Object.fromEntries(
+      Object.keys(toolkit.tools).map((name) => [name, "own"]),
+    ) as McpToolAccess.Walls<Tools>,
+    build,
+  );

@@ -7,9 +7,11 @@ import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
+import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { readCaller } from "../../threadAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as McpWall from "../../McpWall.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
 
@@ -280,4 +282,40 @@ const handlers = {
   ),
 } satisfies McpToolAccess.Handlers<typeof OrchestratorToolkit.tools>;
 
-export const layer = McpToolAccess.toLayer(OrchestratorToolkit, handlers);
+const walls = Effect.gen(function* () {
+  const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+  return {
+    orchestrator_capabilities: "own",
+    delegate_task: ({ target }, scope) => McpWall.elsewhere(scope, [target?.environmentId]),
+    task_status: "own",
+    task_cancel: "own",
+    t3_workflow_stop: "own",
+    t3_background_wait: "own",
+    schedule_task: ({ scheduledTaskId }) =>
+      scheduledTaskId === undefined
+        ? "own"
+        : McpWall.scheduledTaskReach(scheduledTasks, scheduledTaskId),
+    list_scheduled_tasks: "own",
+    delete_scheduled_task: ({ scheduledTaskId }) =>
+      McpWall.scheduledTaskReach(scheduledTasks, scheduledTaskId),
+    request_secret: "own",
+    create_threads: ({ threads }, scope) =>
+      McpWall.elsewhere(
+        scope,
+        threads.map((thread) => thread.target?.environmentId),
+      ),
+    t3_thread_list: ({ allProjects }) => (allProjects === true ? "beyond" : "own"),
+    t3_thread_read: "own",
+    t3_thread_update: "own",
+    t3_thread_send: "message",
+    t3_thread_wait: "own",
+    t3_thread_interrupt: "own",
+    t3_environment_links: "own",
+    t3_environment_link: "beyond",
+    t3_environment_unlink: "beyond",
+    // Moves the calling thread to another project or machine.
+    t3_thread_handoff: "beyond",
+  } satisfies McpToolAccess.Walls<typeof OrchestratorToolkit.tools>;
+});
+
+export const layer = McpToolAccess.toLayer(OrchestratorToolkit, walls, handlers);
