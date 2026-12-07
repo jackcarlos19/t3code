@@ -47,6 +47,7 @@ import {
   planServerSettingsWrites,
   resolveMobileSettingsTargets,
   type ScopedMobileSettingsTarget,
+  selectsAgentWallHub,
   uniformMobileSetting,
 } from "./scopedServerSettings.ts";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
@@ -717,20 +718,34 @@ export function ServerSettingsScreen() {
               )}
             </GroupedSection>
             <GroupedSection title={m(msg("Project walls"))}>
-              {toggle(
-                "agentWall",
-                m(msg("Walled projects")),
-                projectSelected
-                  ? m(
-                      msg(
-                        "Agents in this project see and act only inside it. They can still message the hub project's threads.",
-                      ),
-                    )
-                  : m(
-                      msg(
-                        "Agents see and act only inside their own project, and can message the hub project's threads. Projects can override it.",
-                      ),
+              {selectsAgentWallHub(targets) ? (
+                <ToggleRow
+                  title={m(msg("Walled projects"))}
+                  description={m(
+                    msg(
+                      "This is the hub project. Its agents read and message every walled project.",
                     ),
+                  )}
+                  value={false}
+                  disabled
+                  onChange={() => {}}
+                />
+              ) : (
+                toggle(
+                  "agentWall",
+                  m(msg("Walled projects")),
+                  projectSelected
+                    ? m(
+                        msg(
+                          "Agents in this project see and act only inside it. They can still message the hub project's threads.",
+                        ),
+                      )
+                    : m(
+                        msg(
+                          "Agents see and act only inside their own project, and can message the hub project's threads. Projects can override it.",
+                        ),
+                      ),
+                )
               )}
             </GroupedSection>
             {!projectSelected && autoSettleRef !== null ? (

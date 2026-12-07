@@ -15,6 +15,7 @@ import {
   planMobileScopedSettingsClear,
   planMobileScopedSettingsPatch,
   resolveMobileSettingsTargets,
+  selectsAgentWallHub,
   toggleSettingsEnvironment,
   uniformMobileSetting,
 } from "./scopedServerSettings.ts";
@@ -82,6 +83,23 @@ describe("scopedServerSettings", () => {
         },
       },
     ]);
+  });
+
+  it("finds a selected hub project, which no wall applies to", () => {
+    const hub = ProjectId.make("proj-hub");
+    const envs = [
+      {
+        environmentId: envA,
+        label: "Studio",
+        serverConfig: makeConfig({ agentWall: true, agentWallHubProjectId: hub }),
+      },
+    ];
+    const hubTargets = resolveMobileSettingsTargets(envs, [{ environmentId: envA, id: hub }]);
+    expect(selectsAgentWallHub(hubTargets)).toBe(true);
+    expect(
+      selectsAgentWallHub(resolveMobileSettingsTargets(envs, [{ environmentId: envA, id: proj1 }])),
+    ).toBe(false);
+    expect(selectsAgentWallHub(resolveMobileSettingsTargets(envs, null))).toBe(false);
   });
 
   it("detects mixed settings and cross-environment auto-settle mismatches", () => {

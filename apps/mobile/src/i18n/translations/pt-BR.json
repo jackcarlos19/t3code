@@ -2811,6 +2811,7 @@
   "f10b70ce3d236ea6": "Permite que os agentes usem o navegador de pré-visualização do app.",
   "eaa2b203a159e500": "Isolamento de projetos",
   "e7e6f1ab2d7b7fa0": "Projetos isolados",
+  "8ab34d9164689bd4": "Este é o projeto central. Os agentes dele leem todos os projetos isolados e enviam mensagens a eles.",
   "e9dc4eb69458c00a": "Os agentes deste projeto só veem e agem dentro dele. Eles ainda podem enviar mensagens às threads do projeto central.",
   "df204861dec43fbc": "Os agentes só veem e agem dentro do próprio projeto e podem enviar mensagens às threads do projeto central. Os projetos podem substituir isso.",
   "053874d81eaeaa89": "Limites de uso",

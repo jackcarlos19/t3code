@@ -45,7 +45,7 @@ export function ProjectWallSettings() {
               : gt`Agents see and act only inside their own project, and can message the hub project's threads. Projects can override it.`
         }
         resetAction={
-          settings.agentWall !== DEFAULT_SERVER_SETTINGS.agentWall ? (
+          !isHub && settings.agentWall !== DEFAULT_SERVER_SETTINGS.agentWall ? (
             <SettingResetButton
               ariaLabel={gt`Reset walled projects to default`}
               onClick={() => updateSettings({ agentWall: DEFAULT_SERVER_SETTINGS.agentWall })}
@@ -57,7 +57,8 @@ export function ProjectWallSettings() {
             settingKeys={["agentWall"]}
             aria-label={gt`Walled projects`}
             disabled={isHub}
-            checked={settings.agentWall}
+            // The hub is never walled, whatever its environment's default says.
+            checked={!isHub && settings.agentWall}
             onCheckedChange={(checked) => updateSettings({ agentWall: Boolean(checked) })}
           />
         }

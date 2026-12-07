@@ -2835,6 +2835,7 @@
   "f10b70ce3d236ea6": "Autorise les agents à utiliser le navigateur d’aperçu intégré.",
   "eaa2b203a159e500": "Cloisons de projet",
   "e7e6f1ab2d7b7fa0": "Projets cloisonnés",
+  "8ab34d9164689bd4": "C’est le projet central. Ses agents lisent chaque projet cloisonné et lui envoient des messages.",
   "e9dc4eb69458c00a": "Les agents de ce projet ne voient et n’agissent qu’à l’intérieur de celui-ci. Ils peuvent toujours envoyer des messages aux fils du projet central.",
   "df204861dec43fbc": "Les agents ne voient et n’agissent que dans leur propre projet, et peuvent envoyer des messages aux fils du projet central. Les projets peuvent remplacer ce paramètre.",
   "053874d81eaeaa89": "Limites d’utilisation",

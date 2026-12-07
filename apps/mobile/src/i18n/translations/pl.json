@@ -2909,6 +2909,7 @@
   "f10b70ce3d236ea6": "Pozwalaj agentom używać przeglądarki podglądu w aplikacji.",
   "eaa2b203a159e500": "Ściany projektów",
   "e7e6f1ab2d7b7fa0": "Odgrodzone projekty",
+  "8ab34d9164689bd4": "To jest projekt centralny. Jego agenci czytają każdy odgrodzony projekt i wysyłają mu wiadomości.",
   "e9dc4eb69458c00a": "Agenci w tym projekcie widzą i działają tylko w jego obrębie. Nadal mogą wysyłać wiadomości do wątków projektu centralnego.",
   "df204861dec43fbc": "Agenci widzą i działają tylko w swoim projekcie, a do wątków projektu centralnego mogą wysyłać wiadomości. Projekty mogą to nadpisać.",
   "053874d81eaeaa89": "Limity użycia",

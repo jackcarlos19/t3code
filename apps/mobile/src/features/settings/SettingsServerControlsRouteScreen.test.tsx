@@ -1,4 +1,4 @@
-import { DEFAULT_SERVER_SETTINGS, type ServerSettingsPatch } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, ProjectId, type ServerSettingsPatch } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import type { ReactNode } from "react";
 import { act } from "react";
@@ -217,5 +217,23 @@ describe("SettingsServerControlsRouteScreen", () => {
       (button) => button.textContent === "Auto-settle merged threads",
     )!;
     expect(autoSettle.disabled).toBe(true);
+  });
+
+  it("shows the hub project's own wall off and locked", () => {
+    const local = environment("local", "Local");
+    local.serverConfig.settings = {
+      ...local.serverConfig.settings,
+      agentWall: true,
+      agentWallHubProjectId: ProjectId.make("project"),
+    };
+    mocks.targets = [local];
+    mocks.projectSelected = true;
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+
+    const wall = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
+      (button) => button.textContent === "Walled projects",
+    )!;
+    expect(wall.disabled).toBe(true);
+    expect(wall.getAttribute("aria-checked")).toBe("false");
   });
 });

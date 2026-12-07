@@ -93,6 +93,13 @@ export function managedSettingReason(
     : resolve(msg`Managed by ${{ organization: policy.organization }}.`);
 }
 
+/** Whether a selected project is its environment's hub project, which no wall applies to. */
+export const selectsAgentWallHub = (targets: readonly ScopedMobileSettingsTarget[]) =>
+  targets.some(
+    (target) =>
+      target.projectId !== null && target.projectId === target.settings.agentWallHubProjectId,
+  );
+
 export function resolveMobileSettingsTargets<E extends ScopedSettingsEnvironment>(
   environments: readonly E[],
   members: readonly { readonly environmentId: EnvironmentId; readonly id: ProjectId }[] | null,

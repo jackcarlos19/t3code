@@ -2818,6 +2818,7 @@
   "f10b70ce3d236ea6": "Permite que los agentes usen el navegador de vista previa de la app.",
   "eaa2b203a159e500": "Muros de proyecto",
   "e7e6f1ab2d7b7fa0": "Proyectos aislados",
+  "8ab34d9164689bd4": "Este es el proyecto central. Sus agentes leen todos los proyectos aislados y les envían mensajes.",
   "e9dc4eb69458c00a": "Los agentes de este proyecto solo ven y actúan dentro de él. Aun así pueden enviar mensajes a los hilos del proyecto central.",
   "df204861dec43fbc": "Los agentes solo ven y actúan dentro de su propio proyecto, y pueden enviar mensajes a los hilos del proyecto central. Los proyectos pueden anularlo.",
   "053874d81eaeaa89": "Límites de uso",

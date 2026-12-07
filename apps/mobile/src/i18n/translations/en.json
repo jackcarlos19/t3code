@@ -2772,6 +2772,7 @@
   "f10b70ce3d236ea6": "Allow agents to use the in-app preview browser.",
   "eaa2b203a159e500": "Project walls",
   "e7e6f1ab2d7b7fa0": "Walled projects",
+  "8ab34d9164689bd4": "This is the hub project. Its agents read and message every walled project.",
   "e9dc4eb69458c00a": "Agents in this project see and act only inside it. They can still message the hub project's threads.",
   "df204861dec43fbc": "Agents see and act only inside their own project, and can message the hub project's threads. Projects can override it.",
   "053874d81eaeaa89": "Usage limits",

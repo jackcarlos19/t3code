@@ -2792,6 +2792,7 @@
   "f10b70ce3d236ea6": "Låt agenter använda förhandsvisningswebbläsaren i appen.",
   "eaa2b203a159e500": "Projektväggar",
   "e7e6f1ab2d7b7fa0": "Avgränsade projekt",
+  "8ab34d9164689bd4": "Det här är navprojektet. Dess agenter läser och skickar meddelanden till varje avgränsat projekt.",
   "e9dc4eb69458c00a": "Agenter i det här projektet ser och agerar bara inom det. De kan fortfarande skicka meddelanden till navprojektets trådar.",
   "df204861dec43fbc": "Agenter ser och agerar bara inom sitt eget projekt och kan skicka meddelanden till navprojektets trådar. Projekt kan åsidosätta det.",
   "053874d81eaeaa89": "Användningsgränser",

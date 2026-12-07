@@ -286,6 +286,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     targets.map((target) => target.environment.serverConfig.managedPolicy),
     m,
   );
+  // The hub is never walled, whatever its environment's default says.
+  const isHub =
+    projectSelected &&
+    targets.some(
+      (target) =>
+        target.projectId !== null && target.projectId === target.settings.agentWallHubProjectId,
+    );
   const disabledFor = (key: string) =>
     disabled ||
     managed(key) !== undefined ||
@@ -414,12 +421,14 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     label={gt`Walled projects`}
                     subtitle={managedSubtitle(
                       "agentWall",
-                      projectSelected
-                        ? gt`Agents in this project see and act only inside it. They can still message the hub project's threads.`
-                        : gt`Agents see and act only inside their own project, and can message the hub project's threads. Projects can override it.`,
+                      isHub
+                        ? gt`This is the hub project. Its agents read and message every walled project.`
+                        : projectSelected
+                          ? gt`Agents in this project see and act only inside it. They can still message the hub project's threads.`
+                          : gt`Agents see and act only inside their own project, and can message the hub project's threads. Projects can override it.`,
                     )}
-                    value={uniform("agentWall")}
-                    disabled={disabledFor("agentWall")}
+                    value={isHub ? false : uniform("agentWall")}
+                    disabled={isHub || disabledFor("agentWall")}
                     onValueChange={(value) => write({ agentWall: value })}
                   />
                 </SettingsSection>
