@@ -23124,9 +23124,12 @@
   "882c5ef4374dc9a8": "Server getrennt.",
   "f7d4c85fc9eead53": "Nichts entspricht dem Filter.",
   "f8de8a4d83ba3292": "Wartende Einträge",
+  "29150f26a842d812": "Feedback",
   "c595e5bd53af90bb": "Passwort oder Link",
   "cd510d9826cff631": "Frage",
   "67cad465f4a84762": "Ausgewählter wartender Eintrag",
+  "ae17f3a85992941f": "Workflows aus",
+  "851798a4c85015c2": "Wird geprüft",
   "839627296ed421c9": [
     "Server getrennt (",
     {
@@ -23148,6 +23151,9 @@
   "e613dacb15c3f52e": "Dieser Thread wurde archiviert.",
   "734ccb95809a47c4": "Server getrennt.",
   "cf6b1ae6900f07b2": "Bereits an anderer Stelle beantwortet.",
+  "6a85aec23509ec0b": "Wartet nicht mehr.",
+  "84eeba5c59ec7b50": "Dieser Thread fragt jetzt etwas anderes.",
+  "7e2cd93808d697f2": "Wird geprüft, was passiert ist…",
   "6fd1d5bd31362069": [
     {
       "i": 1,
@@ -23168,6 +23174,28 @@
       "v": "v"
     },
     " wurde bereits erledigt und kann hier nicht noch einmal beantwortet werden."
+  ],
+  "f7b33eeb03524cf3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wartet ohne Antwort nicht mehr, daher gibt es nichts zu senden."
+  ],
+  "cfc559dbc0a0d77b": [
+    "Die in ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " gewählte Anfrage ist nicht die, die der Thread jetzt zeigt. Es wurde nichts gesendet."
+  ],
+  "0b931618ebcb9f55": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " hat die Liste verlassen. Es wurde nichts gesendet."
   ],
   "4b0fd90100b02f9e": "Nächster Eintrag",
   "ef942defa65dfa44": "Stelle die Verbindung wieder her, um nach wartenden Einträgen zu sehen.",
@@ -23206,6 +23234,8 @@
     " bestätigen? Drücke"
   ],
   "0982c1b3c4dea1bc": "Du kannst diese Anfrage hier lesen, aber nicht beantworten.",
+  "4941c09b54d80842": "Verbinde dich neu, um diese Anfrage zu beantworten.",
+  "7f84bf92a558c39f": "Anfrage wird geladen…",
   "3c6f974e1c974ded": "Eigene Antwort",
   "558ce19a5f1458f3": "Oder gib eine eigene Antwort ein… (r)",
   "ad248eb1bb6e1bc4": "Gib deine Antwort ein… (r)",
@@ -23248,6 +23278,8 @@
   "300e9670d16701f5": "Antwort senden",
   "cb83e14ad717d5f0": "Nächste Frage",
   "cc1a4638306a2fe8": "Stelle die Verbindung wieder her, um diese Workflow-Frage zu beantworten.",
+  "d61854e4365dd06a": "Workflows sind auf diesem Server ausgeschaltet. Schalte sie ein, um zu antworten.",
+  "afdeac6d40e2bd89": "Warte auf die neueste Liste des Servers, bevor du antworten kannst.",
   "55bfe8c12c88d994": "MCP-Genehmigung",
   "5ae2b3ee66548b5c": "Berechtigungsfreigabe",
   "655d25b52bc24410": "Braucht dich: Ein-/ausblenden",

@@ -1,13 +1,14 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/models";
 import type { ThreadPendingApproval } from "@t3tools/client-runtime/state/thread-requests";
 import {
   isProviderNativeSubagentThread,
+  RuntimeRequestId,
   type EnvironmentId,
+  type OrchestrationV2WaitingCard,
   type ProjectId,
   type ProviderApprovalOption,
   type ProviderRequestKind,
-  type RuntimeRequestId,
   type ThreadId,
   type WorkflowRun,
   type WorkflowRunsSnapshot,
@@ -62,6 +63,8 @@ export interface NeedsYouThreadUserInputItem extends NeedsYouItemBase {
   readonly requestId: RuntimeRequestId;
   /** A password or sign-in link card, which only the thread can take. */
   readonly userOnly: boolean;
+  /** A feedback or move card, which `requestId` then names by its turn item. */
+  readonly card: OrchestrationV2WaitingCard["kind"] | null;
 }
 
 export interface NeedsYouWorkflowQuestionItem extends NeedsYouItemBase {
@@ -71,7 +74,14 @@ export interface NeedsYouWorkflowQuestionItem extends NeedsYouItemBase {
   readonly ask: WorkflowInboxAsk;
   readonly item: WorkflowInboxRow["item"];
   readonly kindLabel: string;
+  readonly availability: WorkflowAvailability;
 }
+
+/**
+ * Whether a held workflow question can be answered: `off` means workflows are turned off on its
+ * server, and `checking` that no fresh list has arrived yet.
+ */
+export type WorkflowAvailability = "live" | "offline" | "off" | "checking";
 
 export type NeedsYouItem =
   | NeedsYouThreadApprovalItem
@@ -80,7 +90,16 @@ export type NeedsYouItem =
 
 export type NeedsYouThreadItem = NeedsYouThreadApprovalItem | NeedsYouThreadUserInputItem;
 
-export type NeedsYouClosedReason = "archived" | "answered-elsewhere" | "disconnected";
+export type NeedsYouClosedReason =
+  | "archived"
+  | "answered-elsewhere"
+  | "closed"
+  | "replaced"
+  | "checking"
+  | "disconnected";
+
+/** What the server's own record says of one request or workflow question. */
+export type NeedsYouRecord = "answered" | "closed" | "waiting" | "unknown";
 
 export interface ThreadShellNeedsYouContext {
   readonly projectName: string | null;
@@ -129,6 +148,7 @@ export function threadShellNeedsYouItem(
       branch: thread.branch,
       requestId: pending.id,
       userOnly,
+      card: null,
       waitingSince,
       disconnected,
     };
@@ -152,11 +172,36 @@ export function threadShellNeedsYouItem(
   };
 }
 
+/** The thread's feedback and move cards, which wait on the user beside its runtime requests. */
+export function threadShellCardItems(
+  thread: EnvironmentThreadShell,
+  context: ThreadShellNeedsYouContext,
+): ReadonlyArray<NeedsYouThreadUserInputItem> {
+  if (thread.archivedAt !== null || thread.deletedAt !== null) return [];
+  if (isProviderNativeSubagentThread(thread.source)) return [];
+  return (thread.source.waitingCards ?? []).map((card) => ({
+    kind: "thread-user-input",
+    key: `thread-card:${JSON.stringify([thread.environmentId, thread.id, card.id])}`,
+    environmentId: thread.environmentId,
+    environmentLabel: context.environmentLabel,
+    threadId: thread.id,
+    projectId: thread.projectId,
+    projectName: context.projectName,
+    threadTitle: thread.title,
+    branch: thread.branch,
+    requestId: RuntimeRequestId.make(card.id),
+    userOnly: false,
+    card: card.kind,
+    waitingSince: DateTime.formatIso(card.createdAt),
+    disconnected: thread.connectionPhase !== "connected",
+  }));
+}
+
 export function workflowSnapshotNeedsYouItems(input: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly snapshot: WorkflowRunsSnapshot;
-  readonly disconnected: boolean;
+  readonly availability: WorkflowAvailability;
   readonly resolve?: MessageResolver;
 }): ReadonlyArray<NeedsYouWorkflowQuestionItem> {
   const resolve = input.resolve ?? m;
@@ -180,7 +225,8 @@ export function workflowSnapshotNeedsYouItems(input: {
         item: row.item,
         kindLabel: kindLabels.get(row.ask.kind) ?? fallbackKind,
         waitingSince: row.ask.question.askedAt,
-        disconnected: input.disconnected,
+        disconnected: input.availability === "offline",
+        availability: input.availability,
       },
     ];
   });
@@ -266,27 +312,52 @@ export function needsYouStep(
   return queue[next]?.key ?? null;
 }
 
+export function threadRequestRecord(
+  projection: Pick<ThreadStructure, "runtimeRequests" | "turnItems"> | null,
+  requestId: string,
+): NeedsYouRecord {
+  const request = projection?.runtimeRequests.find((candidate) => candidate.id === requestId);
+  if (request !== undefined) {
+    if (request.status === "pending") return "waiting";
+    return request.status === "resolved" ? "answered" : "closed";
+  }
+  // Cards are named by their turn item and have no runtime request.
+  const item = projection?.turnItems.find((candidate) => candidate.id === requestId);
+  if (item === undefined) return "unknown";
+  // Declining is an answer, although it cancels the item.
+  const declined =
+    ("feedbackStatus" in item && item.feedbackStatus === "declined") ||
+    ("handoffStatus" in item && item.handoffStatus === "declined") ||
+    ("secretStatus" in item && item.secretStatus === "declined");
+  if (declined || item.status === "completed") return "answered";
+  return item.status === "cancelled" || item.status === "failed" ? "closed" : "waiting";
+}
+
+/** Why a picked item left the list. Only the server's record can say it was answered. */
 export function resolvePickedClosedReason(
   picked: NeedsYouItem,
   threadShellByKey: ReadonlyMap<string, EnvironmentThreadShell>,
-  options?: {
-    readonly environmentConnected?: boolean;
-    readonly detailArchived?: boolean;
-  },
+  options: { readonly environmentConnected: boolean; readonly record: NeedsYouRecord },
 ): NeedsYouClosedReason {
   // A server out of reach cannot say whether anyone answered.
-  if (options?.environmentConnected === false) return "disconnected";
-  if (picked.kind === "workflow-question") return "answered-elsewhere";
-  if (options?.detailArchived) return "archived";
-  const shell = threadShellByKey.get(
-    scopedThreadKey(scopeThreadRef(picked.environmentId, picked.threadId)),
-  );
-  // Active shells omit archived and deleted threads.
-  if (shell === undefined) return "archived";
-  if (shell.archivedAt !== null || shell.deletedAt !== null) {
-    return "archived";
+  if (!options.environmentConnected) return "disconnected";
+  let nowAsking: string | null = null;
+  if (picked.kind !== "workflow-question") {
+    const shell = threadShellByKey.get(
+      scopedThreadKey(scopeThreadRef(picked.environmentId, picked.threadId)),
+    );
+    // Active shells omit archived and deleted threads.
+    if (shell === undefined || shell.archivedAt !== null || shell.deletedAt !== null) {
+      return "archived";
+    }
+    nowAsking = shell.source.pendingRuntimeRequest?.id ?? null;
   }
-  return "answered-elsewhere";
+  if (options.record === "answered") return "answered-elsewhere";
+  if (options.record === "closed") return "closed";
+  if (picked.kind !== "workflow-question" && options.record === "waiting") {
+    if (nowAsking !== null && nowAsking !== picked.requestId) return "replaced";
+  }
+  return "checking";
 }
 
 const DEFAULT_INBOX_APPROVAL_OPTIONS = [

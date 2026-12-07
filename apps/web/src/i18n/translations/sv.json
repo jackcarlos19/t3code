@@ -22898,9 +22898,12 @@
   "882c5ef4374dc9a8": "Servern är frånkopplad.",
   "f7d4c85fc9eead53": "Inget matchar filtret.",
   "f8de8a4d83ba3292": "Väntande objekt",
+  "29150f26a842d812": "Återkoppling",
   "c595e5bd53af90bb": "Lösenord eller länk",
   "cd510d9826cff631": "Fråga",
   "67cad465f4a84762": "Valt väntande objekt",
+  "ae17f3a85992941f": "Arbetsflöden av",
+  "851798a4c85015c2": "Kontrollerar",
   "839627296ed421c9": [
     "Servern är frånkopplad (",
     {
@@ -22922,6 +22925,9 @@
   "e613dacb15c3f52e": "Den här tråden har arkiverats.",
   "734ccb95809a47c4": "Servern är frånkopplad.",
   "cf6b1ae6900f07b2": "Redan besvarad någon annanstans.",
+  "6a85aec23509ec0b": "Väntar inte längre.",
+  "84eeba5c59ec7b50": "Den här tråden ber nu om något annat.",
+  "7e2cd93808d697f2": "Kontrollerar vad som hände…",
   "6fd1d5bd31362069": [
     {
       "i": 1,
@@ -22942,6 +22948,28 @@
       "v": "v"
     },
     " är redan löst, så det går inte att svara igen här."
+  ],
+  "f7b33eeb03524cf3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " slutade vänta utan svar, så det finns inget att skicka."
+  ],
+  "cfc559dbc0a0d77b": [
+    "Begäran du valde i ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " är inte den som tråden visar nu. Inget skickades."
+  ],
+  "0b931618ebcb9f55": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " har lämnat listan. Inget skickades."
   ],
   "4b0fd90100b02f9e": "Nästa objekt",
   "ef942defa65dfa44": "Återanslut för att se om något väntar på dig.",
@@ -22981,6 +23009,8 @@
     "? Tryck på"
   ],
   "0982c1b3c4dea1bc": "Du kan läsa begäran men inte svara på den här.",
+  "4941c09b54d80842": "Anslut igen för att svara på den här begäran.",
+  "7f84bf92a558c39f": "Läser in begäran…",
   "3c6f974e1c974ded": "Eget svar",
   "558ce19a5f1458f3": "Eller skriv ett eget svar… (r)",
   "ad248eb1bb6e1bc4": "Skriv ditt svar… (r)",
@@ -23023,6 +23053,8 @@
   "300e9670d16701f5": "Skicka svar",
   "cb83e14ad717d5f0": "Nästa fråga",
   "cc1a4638306a2fe8": "Återanslut för att svara på arbetsflödets fråga.",
+  "d61854e4365dd06a": "Arbetsflöden är avstängda på den här servern. Slå på dem för att svara.",
+  "afdeac6d40e2bd89": "Väntar på serverns senaste lista innan du kan svara.",
   "55bfe8c12c88d994": "MCP-godkännande",
   "5ae2b3ee66548b5c": "Behörighetsgodkännande",
   "655d25b52bc24410": "Behöver dig: Växla",

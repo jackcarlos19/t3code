@@ -91,9 +91,7 @@ export function ThreadUserInputDetail({
   // A secret or link card is not one of the thread's questions.
   const prompt = item.userOnly
     ? null
-    : (userInputs.find((candidate) => candidate.requestId === item.requestId) ??
-      userInputs[0] ??
-      null);
+    : (userInputs.find((candidate) => candidate.requestId === item.requestId) ?? null);
   const requestKey = userInputDraftKey(
     item.environmentId,
     item.threadId,

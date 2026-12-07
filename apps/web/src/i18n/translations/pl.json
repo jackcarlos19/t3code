@@ -24690,9 +24690,12 @@
   "882c5ef4374dc9a8": "Serwer rozłączony.",
   "f7d4c85fc9eead53": "Nic nie pasuje do filtra.",
   "f8de8a4d83ba3292": "Oczekujące pozycje",
+  "29150f26a842d812": "Opinia",
   "c595e5bd53af90bb": "Hasło lub link",
   "cd510d9826cff631": "Pytanie",
   "67cad465f4a84762": "Wybrana oczekująca pozycja",
+  "ae17f3a85992941f": "Przepływy wyłączone",
+  "851798a4c85015c2": "Sprawdzanie",
   "839627296ed421c9": [
     "Serwer rozłączony (",
     {
@@ -24715,6 +24718,9 @@
   "e613dacb15c3f52e": "Ten wątek został zarchiwizowany.",
   "734ccb95809a47c4": "Serwer rozłączony.",
   "cf6b1ae6900f07b2": "Odpowiedziano już gdzie indziej.",
+  "6a85aec23509ec0b": "Już nie czeka.",
+  "84eeba5c59ec7b50": "Ten wątek prosi teraz o coś innego.",
+  "7e2cd93808d697f2": "Sprawdzanie, co się stało…",
   "6fd1d5bd31362069": [
     {
       "i": 1,
@@ -24735,6 +24741,28 @@
       "v": "v"
     },
     " został już rozstrzygnięty, więc nie można tu odpowiedzieć ponownie."
+  ],
+  "f7b33eeb03524cf3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " przestał czekać bez odpowiedzi, więc nie ma czego wysłać."
+  ],
+  "cfc559dbc0a0d77b": [
+    "Prośba wybrana w ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to nie ta, którą wątek pokazuje teraz. Nic nie wysłano."
+  ],
+  "0b931618ebcb9f55": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " zniknął z listy. Nic nie wysłano."
   ],
   "4b0fd90100b02f9e": "Następna pozycja",
   "ef942defa65dfa44": "Połącz się ponownie, aby sprawdzić, czy coś na Ciebie czeka.",
@@ -24774,6 +24802,8 @@
     "? Naciśnij"
   ],
   "0982c1b3c4dea1bc": "Możesz przeczytać tę prośbę, ale nie możesz tu na nią odpowiedzieć.",
+  "4941c09b54d80842": "Połącz się ponownie, aby odpowiedzieć na tę prośbę.",
+  "7f84bf92a558c39f": "Wczytywanie prośby…",
   "3c6f974e1c974ded": "Własna odpowiedź",
   "558ce19a5f1458f3": "Albo wpisz własną odpowiedź… (r)",
   "ad248eb1bb6e1bc4": "Wpisz odpowiedź… (r)",
@@ -24818,6 +24848,8 @@
   "300e9670d16701f5": "Prześlij odpowiedź",
   "cb83e14ad717d5f0": "Następne pytanie",
   "cc1a4638306a2fe8": "Połącz się ponownie, aby odpowiedzieć na to pytanie przepływu pracy.",
+  "d61854e4365dd06a": "Przepływy pracy są wyłączone na tym serwerze. Włącz je, aby odpowiedzieć.",
+  "afdeac6d40e2bd89": "Czekamy na najnowszą listę z serwera, zanim odpowiesz.",
   "55bfe8c12c88d994": "Zatwierdzenie MCP",
   "5ae2b3ee66548b5c": "Zatwierdzenie uprawnień",
   "655d25b52bc24410": "Potrzebuje Ciebie: Przełącz",

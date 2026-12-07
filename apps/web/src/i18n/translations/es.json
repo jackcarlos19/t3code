@@ -23049,9 +23049,12 @@
   "882c5ef4374dc9a8": "Servidor desconectado.",
   "f7d4c85fc9eead53": "Nada coincide con el filtro.",
   "f8de8a4d83ba3292": "Elementos pendientes",
+  "29150f26a842d812": "Comentarios",
   "c595e5bd53af90bb": "Contraseña o enlace",
   "cd510d9826cff631": "Pregunta",
   "67cad465f4a84762": "Elemento pendiente seleccionado",
+  "ae17f3a85992941f": "Flujos desactivados",
+  "851798a4c85015c2": "Comprobando",
   "839627296ed421c9": [
     "Servidor desconectado (",
     {
@@ -23073,6 +23076,9 @@
   "e613dacb15c3f52e": "Este hilo se archivó.",
   "734ccb95809a47c4": "Servidor desconectado.",
   "cf6b1ae6900f07b2": "Ya se respondió en otro lugar.",
+  "6a85aec23509ec0b": "Ya no está esperando.",
+  "84eeba5c59ec7b50": "Este hilo ahora pide otra cosa.",
+  "7e2cd93808d697f2": "Comprobando qué ha pasado…",
   "6fd1d5bd31362069": [
     {
       "i": 1,
@@ -23093,6 +23099,28 @@
       "v": "v"
     },
     " ya se resolvió, así que desde aquí no se puede volver a responder."
+  ],
+  "f7b33eeb03524cf3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " dejó de esperar sin una respuesta, así que no hay nada que enviar."
+  ],
+  "cfc559dbc0a0d77b": [
+    "La solicitud que elegiste en ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " no es la que muestra ahora el hilo. No se envió nada."
+  ],
+  "0b931618ebcb9f55": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " salió de la lista. No se envió nada."
   ],
   "4b0fd90100b02f9e": "Siguiente elemento",
   "ef942defa65dfa44": "Vuelve a conectarte para ver si hay elementos esperándote.",
@@ -23132,6 +23160,8 @@
     "? Pulsa"
   ],
   "0982c1b3c4dea1bc": "Puedes leer esta solicitud, pero no responderla aquí.",
+  "4941c09b54d80842": "Vuelve a conectarte para responder a esta solicitud.",
+  "7f84bf92a558c39f": "Cargando la solicitud…",
   "3c6f974e1c974ded": "Respuesta personalizada",
   "558ce19a5f1458f3": "O escribe tu propia respuesta… (r)",
   "ad248eb1bb6e1bc4": "Escribe tu respuesta… (r)",
@@ -23174,6 +23204,8 @@
   "300e9670d16701f5": "Enviar respuesta",
   "cb83e14ad717d5f0": "Siguiente pregunta",
   "cc1a4638306a2fe8": "Vuelve a conectarte para responder esta pregunta del flujo de trabajo.",
+  "d61854e4365dd06a": "Los flujos de trabajo están desactivados en este servidor. Actívalos para responder.",
+  "afdeac6d40e2bd89": "Esperando la lista más reciente del servidor antes de que puedas responder.",
   "55bfe8c12c88d994": "Aprobación de MCP",
   "5ae2b3ee66548b5c": "Aprobación de permiso",
   "655d25b52bc24410": "Te necesitan: Alternar",

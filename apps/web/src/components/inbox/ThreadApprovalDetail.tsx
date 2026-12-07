@@ -79,9 +79,7 @@ export function ThreadApprovalDetail({
   const feedbackRef = useRef<HTMLTextAreaElement | null>(null);
 
   const approval =
-    pendingRequests?.approvals.find((candidate) => candidate.requestId === item.requestId) ??
-    pendingRequests?.approvals[0] ??
-    null;
+    pendingRequests?.approvals.find((candidate) => candidate.requestId === item.requestId) ?? null;
   const options = approval ? approvalOptionsForInbox(approval, resolve) : [];
   const isLive = approval?.responseCapability === "live";
   const canDecide =

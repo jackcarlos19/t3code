@@ -1,5 +1,7 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
+import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { useNavigate } from "@tanstack/react-router";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -18,6 +20,9 @@ import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
+import { environmentThreadDetails } from "../../state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -33,14 +38,18 @@ import {
   needsYouQueue,
   needsYouStep,
   resolvePickedClosedReason,
+  threadRequestRecord,
   type NeedsYouClosedReason,
   type NeedsYouFilter,
   type NeedsYouItem,
   type NeedsYouItemKind,
+  type NeedsYouThreadItem,
+  type NeedsYouWorkflowQuestionItem,
 } from "./needsYou.logic";
 import type { NeedsYouDetailHandle } from "./needsYouDetailHandle";
 import { useNeedsYouSource } from "./needsYouState";
 import { ThreadApprovalDetail } from "./ThreadApprovalDetail";
+import { ThreadCardDetail } from "./ThreadCardDetail";
 import { ThreadUserInputDetail } from "./ThreadUserInputDetail";
 import { WorkflowQuestionDetail } from "./WorkflowQuestionDetail";
 
@@ -130,13 +139,6 @@ export function NeedsYouInbox() {
   const current =
     selected !== null && !pickedClosedElsewhere ? (queueByKey.get(selected.key) ?? null) : null;
   const currentIndex = current === null ? -1 : queue.findIndex((item) => item.key === current.key);
-  const closedReason: NeedsYouClosedReason | null =
-    selected !== null && pickedClosedElsewhere
-      ? resolvePickedClosedReason(selected, threadShellByKey, {
-          environmentConnected: connectedEnvironmentIds.has(selected.environmentId),
-        })
-      : null;
-
   const focusList = () => listbox.current?.focus({ preventScroll: true });
 
   const takesLetters = (target: Element) => {
@@ -328,10 +330,7 @@ export function NeedsYouInbox() {
         }
         return;
       case "Enter":
-        if (pickedClosedElsewhere) {
-          event.preventDefault();
-          dismissClosed();
-        } else if (detailActionsRef.current?.confirmArmed()) {
+        if (detailActionsRef.current?.confirmArmed()) {
           event.preventDefault();
         }
         return;
@@ -586,9 +585,13 @@ export function NeedsYouInbox() {
                       item.kind === "thread-approval"
                         ? approvalRequestKindLabel(item.requestKind, resolve)
                         : item.kind === "thread-user-input"
-                          ? item.userOnly
-                            ? gt`Password or link`
-                            : gt`Question`
+                          ? item.card === "feedback_request"
+                            ? gt`Feedback`
+                            : item.card === "handoff_request"
+                              ? gt`Move thread`
+                              : item.userOnly
+                                ? gt`Password or link`
+                                : gt`Question`
                           : item.kindLabel
                     }
                     onPick={() => pickKey(item.key)}
@@ -614,10 +617,12 @@ export function NeedsYouInbox() {
         >
           {isLoading && openItems.length === 0 && selected === null ? (
             <div className="flex-1" />
-          ) : selected !== null && closedReason !== null ? (
-            <ClosedItemNotice
+          ) : selected !== null && pickedClosedElsewhere ? (
+            <ClosedItem
+              key={selected.key}
               item={selected}
-              reason={closedReason}
+              environmentConnected={connectedEnvironmentIds.has(selected.environmentId)}
+              threadShellByKey={threadShellByKey}
               hasNext={queue.length > 0}
               narrow={!wide}
               onBack={() => setReading(false)}
@@ -642,6 +647,16 @@ export function NeedsYouInbox() {
               onResolved={handleResolved}
               actionsRef={detailActionsRef}
               focusList={focusList}
+            />
+          ) : selected.kind === "thread-user-input" && selected.card !== null ? (
+            <ThreadCardDetail
+              key={selected.key}
+              item={selected}
+              showEnvironment={showEnvironment}
+              narrow={!wide}
+              onBack={() => setReading(false)}
+              onOpenThread={() => openSelectedItem(selected)}
+              onResolved={handleResolved}
             />
           ) : selected.kind === "thread-user-input" ? (
             <ThreadUserInputDetail
@@ -680,7 +695,11 @@ export function NeedsYouInbox() {
             selected !== null &&
             !pickedClosedElsewhere &&
             !selected.disconnected &&
-            !(selected.kind === "thread-user-input" && selected.userOnly)
+            !(selected.kind === "workflow-question" && selected.availability !== "live") &&
+            !(
+              selected.kind === "thread-user-input" &&
+              (selected.userOnly || selected.card !== null)
+            )
           }
           selectedKind={selected !== null && !pickedClosedElsewhere ? selected.kind : null}
         />
@@ -812,11 +831,78 @@ function NeedsYouRow({
               <WifiOffIcon aria-hidden className="size-3" />
               {gt`Offline`}
             </span>
+          ) : item.kind === "workflow-question" && item.availability !== "live" ? (
+            <span className="shrink-0 text-muted-foreground">
+              {item.availability === "off" ? gt`Workflows off` : gt`Checking`}
+            </span>
           ) : null}
         </div>
       </div>
     </div>
   );
+}
+
+interface ClosedItemProps {
+  readonly environmentConnected: boolean;
+  readonly threadShellByKey: ReadonlyMap<string, EnvironmentThreadShell>;
+  readonly hasNext: boolean;
+  readonly narrow: boolean;
+  readonly onBack: () => void;
+  readonly onContinue: () => void;
+}
+
+function ClosedItem({ item, ...props }: ClosedItemProps & { readonly item: NeedsYouItem }) {
+  return item.kind === "workflow-question" ? (
+    <ClosedWorkflowItem item={item} {...props} />
+  ) : (
+    <ClosedThreadItem item={item} {...props} />
+  );
+}
+
+function ClosedThreadItem({
+  item,
+  environmentConnected,
+  threadShellByKey,
+  ...props
+}: ClosedItemProps & { readonly item: NeedsYouThreadItem }) {
+  const thread = useAtomValue(
+    environmentThreadDetails.quietThreadAtom(scopeThreadRef(item.environmentId, item.threadId)),
+  );
+  const reason = resolvePickedClosedReason(item, threadShellByKey, {
+    environmentConnected,
+    record: threadRequestRecord(thread?.projection ?? null, item.requestId),
+  });
+  return <ClosedItemNotice item={item} reason={reason} {...props} />;
+}
+
+function ClosedWorkflowItem({
+  item,
+  environmentConnected,
+  threadShellByKey,
+  ...props
+}: ClosedItemProps & { readonly item: NeedsYouWorkflowQuestionItem }) {
+  const detail = useEnvironmentQuery(
+    environmentConnected
+      ? serverEnvironment.workflowRun({
+          environmentId: item.environmentId,
+          input: { runId: item.ask.question.runId },
+        })
+      : null,
+  );
+  const step = detail.data?.steps.find(
+    (candidate) => candidate.kind === "ask" && candidate.name === item.ask.question.name,
+  );
+  const ended = detail.data !== null && detail.data.run?.endedAt != null;
+  const reason = resolvePickedClosedReason(item, threadShellByKey, {
+    environmentConnected,
+    record:
+      step?.status === "completed"
+        ? "answered"
+        : step?.status === "failed" || ended
+          ? "closed"
+          : "unknown",
+  });
+  return <ClosedItemNotice item={item} reason={reason} {...props} />;
 }
 
 function ClosedItemNotice({
@@ -851,16 +937,24 @@ function ClosedItemNotice({
           <ArchiveIcon aria-hidden className="size-6 text-muted-foreground" />
         ) : reason === "disconnected" ? (
           <WifiOffIcon aria-hidden className="size-6 text-muted-foreground" />
-        ) : (
+        ) : reason === "answered-elsewhere" ? (
           <CheckIcon aria-hidden className="size-6 text-success" />
+        ) : (
+          <CircleDotIcon aria-hidden className="size-6 text-muted-foreground" />
         )}
         <p className="text-sm font-medium">
           {reason === "archived" ? (
             <T>This thread was archived.</T>
           ) : reason === "disconnected" ? (
             <T>Server disconnected.</T>
-          ) : (
+          ) : reason === "answered-elsewhere" ? (
             <T>Already answered elsewhere.</T>
+          ) : reason === "closed" ? (
+            <T>No longer waiting.</T>
+          ) : reason === "replaced" ? (
+            <T>This thread asks for something else now.</T>
+          ) : (
+            <T>Checking what happened…</T>
           )}
         </p>
         <p className="max-w-sm text-xs text-muted-foreground">
@@ -873,15 +967,28 @@ function ClosedItemNotice({
               <Var>{title}</Var> was waiting on this server. Reconnect to see whether it still
               waits.
             </T>
-          ) : (
+          ) : reason === "answered-elsewhere" ? (
             <T>
               <Var>{title}</Var> was already resolved, so nothing here can answer it again.
+            </T>
+          ) : reason === "closed" ? (
+            <T>
+              <Var>{title}</Var> stopped waiting without an answer, so there is nothing to send.
+            </T>
+          ) : reason === "replaced" ? (
+            <T>
+              The request you picked in <Var>{title}</Var> is not the one the thread shows now.
+              Nothing was sent.
+            </T>
+          ) : (
+            <T>
+              <Var>{title}</Var> left the list. Nothing was sent.
             </T>
           )}
         </p>
         <Button size="sm" variant="outline" onClick={onContinue}>
           {hasNext ? <T>Next item</T> : <T>Done</T>}
-          <Kbd>Enter</Kbd>
+          <Kbd>Esc</Kbd>
         </Button>
       </div>
     </div>

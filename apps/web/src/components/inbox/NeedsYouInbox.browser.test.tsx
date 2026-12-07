@@ -47,6 +47,8 @@ const state = vi.hoisted(() => ({
   userInputs: [] as Array<unknown>,
   workflowAnswers: [] as Array<unknown>,
   failMessage: null as string | null,
+  projections: {} as Record<string, unknown>,
+  turnItems: [] as Array<unknown>,
   navigated: [] as Array<unknown>,
 }));
 
@@ -73,6 +75,11 @@ vi.mock(import("../../state/threads"), async (original) => {
         readonly environmentId: EnvironmentId;
         readonly threadId: ThreadId;
       }) => Atom.make(state.pendingByThreadKey[scopedThreadKey(ref)] ?? null),
+      quietThreadAtom: (ref: {
+        readonly environmentId: EnvironmentId;
+        readonly threadId: ThreadId;
+      }) => Atom.make({ projection: state.projections[scopedThreadKey(ref)] }) as never,
+      visibleTurnItemsAtom: () => Atom.make(state.turnItems) as never,
     },
   };
 });
@@ -119,6 +126,10 @@ vi.mock(import("../../state/server"), async (original) => {
       ...actual.serverEnvironment,
       workflowRun: ((target: unknown) => target) as never,
       configValueAtom: (() => serverConfig) as never,
+      answerFeedbackRequest: {
+        ...actual.serverEnvironment.answerFeedbackRequest,
+        permissionAtom: () => canOperate,
+      },
       answerWorkflowQuestion: {
         ...actual.serverEnvironment.answerWorkflowQuestion,
         permissionAtom: () => canOperate,
@@ -156,6 +167,8 @@ function setup() {
   state.userInputs = [];
   state.workflowAnswers = [];
   state.failMessage = null;
+  state.projections = {};
+  state.turnItems = [];
   state.navigated = [];
   state.source = {
     items: [],
@@ -186,6 +199,7 @@ function makeQuestionItem(
     branch: "feat/inbox",
     requestId: RuntimeRequestId.make(requestId),
     userOnly: false,
+    card: null,
     waitingSince: at(minute),
     disconnected: false,
   };
@@ -252,6 +266,7 @@ function makeWorkflowItem(runId: string, title: string, minute: number): NeedsYo
     kindLabel: "Release",
     waitingSince: at(minute),
     disconnected: false,
+    availability: "live",
   };
 }
 
@@ -419,7 +434,14 @@ describe("NeedsYouInbox", () => {
       disconnectedEnvironments: [],
       connectedEnvironmentIds: new Set([environmentId]),
       threadShellByKey: new Map([
-        [threadKey, { archivedAt: null, deletedAt: null } as EnvironmentThreadShell],
+        [
+          threadKey,
+          {
+            archivedAt: null,
+            deletedAt: null,
+            source: { pendingRuntimeRequest: null },
+          } as EnvironmentThreadShell,
+        ],
       ]),
     };
     state.pendingByThreadKey[threadKey] = {
@@ -437,7 +459,11 @@ describe("NeedsYouInbox", () => {
     await screen.rerender(<NeedsYouInbox />);
     await expect.element(screen.getByText("db migrate")).toBeVisible();
 
-    // Answered elsewhere: leaves open items while thread remains active.
+    // Answered elsewhere: the server's record of this request says so.
+    state.projections[threadKey] = {
+      runtimeRequests: [{ id: "req-ext", status: "resolved" }],
+      turnItems: [],
+    };
     state.source = { ...state.source, items: [] };
     await screen.rerender(<NeedsYouInbox />);
     await expect.element(screen.getByText("Already answered elsewhere.")).toBeVisible();
@@ -574,5 +600,116 @@ describe("NeedsYouInbox", () => {
       .toBeVisible();
     await expect.element(screen.getByRole("button", { name: /Open thread/ }).last()).toBeVisible();
     expect(screen.getByLabelText("Custom answer").query()).toBeNull();
+  });
+
+  it("never answers another request of the thread when the row's request is gone", async () => {
+    setup();
+    await using _ = await desktop();
+    const approval = makeApprovalItem("t-stale", "req-a", "Install packages", 1);
+    state.source = { ...state.source, items: [approval] };
+    state.pendingByThreadKey[
+      scopedThreadKey(scopeThreadRef(environmentId, ThreadId.make("t-stale")))
+    ] = {
+      approvals: [
+        {
+          requestId: RuntimeRequestId.make("req-b"),
+          requestKind: "command",
+          createdAt: at(2),
+          detail: "rm -rf build",
+          responseCapability: "live",
+        },
+      ],
+      userInputs: [],
+    };
+
+    await using screen = await render(<NeedsYouInbox />);
+    await expect.element(screen.getByText("This approval is no longer pending.")).toBeVisible();
+    await userEvent.keyboard("1{Enter}");
+
+    expect(state.approvals).toEqual([]);
+    expect(screen.getByText("rm -rf build").query()).toBeNull();
+  });
+
+  it("does not offer another question of the thread when the row's question is gone", async () => {
+    setup();
+    await using _ = await desktop();
+    const ref = waitingQuestion("t-stale-q", "req-other");
+    state.source = {
+      ...state.source,
+      items: [makeQuestionItem(ref.threadId, "req-gone", "Review the design", 1)],
+    };
+
+    await using screen = await render(<NeedsYouInbox />);
+    await expect
+      .element(screen.getByText("This question is no longer waiting for an answer."))
+      .toBeVisible();
+    await userEvent.keyboard("1{Enter}");
+
+    expect(state.userInputs).toEqual([]);
+    expect(screen.getByText("Which layout should we keep?").query()).toBeNull();
+  });
+
+  it("does not claim an answer for a workflow question the server never recorded one for", async () => {
+    setup();
+    await using _ = await desktop();
+    const item = makeWorkflowItem("run-3", "Nightly build", 1);
+    state.source = { ...state.source, workflowsEnabled: true, items: [item] };
+    await using screen = await render(<NeedsYouInbox />);
+    await expect.element(screen.getByText("Ship release now?")).toBeVisible();
+
+    state.source = {
+      ...state.source,
+      items: [{ ...item, availability: "off" } as NeedsYouItem],
+    };
+    await screen.rerender(<NeedsYouInbox />);
+    await expect
+      .element(screen.getByText("Workflows are turned off on this server.", { exact: false }))
+      .toBeVisible();
+    await userEvent.keyboard("1{Enter}");
+    expect(state.workflowAnswers).toEqual([]);
+
+    state.source = { ...state.source, items: [] };
+    await screen.rerender(<NeedsYouInbox />);
+    await expect.element(screen.getByText("Checking what happened…")).toBeVisible();
+    expect(screen.getByText("Already answered elsewhere.").query()).toBeNull();
+  });
+
+  it("shows a feedback request in the list and sends the answer from there", async () => {
+    setup();
+    await using _ = await desktop();
+    const card = makeQuestionItem("t-card", "card-1", "Report a bug", 1);
+    state.source = {
+      ...state.source,
+      items: [{ ...card, card: "feedback_request" } as NeedsYouItem],
+    };
+    state.turnItems = [
+      {
+        visibility: "local",
+        item: {
+          id: "card-1",
+          threadId: "t-card",
+          type: "feedback_request",
+          status: "waiting",
+          feedbackStatus: "pending",
+          preview: {
+            title: "Sidebar flickers",
+            description: "It flickers on resize.",
+            category: "bug",
+            severity: "low",
+            environment: [],
+            trace: null,
+          },
+        },
+      },
+    ];
+
+    await using screen = await render(<NeedsYouInbox />);
+    await expect.element(screen.getByText("Feedback", { exact: true })).toBeVisible();
+    await screen.getByRole("button", { name: "Send", exact: true }).click();
+
+    expect(state.workflowAnswers).toEqual([
+      { threadId: "t-card", turnItemId: "card-1", answer: "send", includeConversation: false },
+    ]);
+    await expect.element(screen.getByText("Queue clear.")).toBeVisible();
   });
 });

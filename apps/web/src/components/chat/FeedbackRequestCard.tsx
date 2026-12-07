@@ -36,6 +36,7 @@ export function FeedbackRequestCard(props: {
   readonly environmentId: EnvironmentId;
   readonly item: FeedbackRequestItem;
   readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
+  readonly onAnswered?: (() => void) | undefined;
 }) {
   const m = useMessages();
   const { item } = props;
@@ -70,12 +71,19 @@ export function FeedbackRequestCard(props: {
       </Collapsible>
     );
   }
-  return <PendingFeedbackRequest environmentId={props.environmentId} item={item} />;
+  return (
+    <PendingFeedbackRequest
+      environmentId={props.environmentId}
+      item={item}
+      onAnswered={props.onAnswered}
+    />
+  );
 }
 
 function PendingFeedbackRequest(props: {
   readonly environmentId: EnvironmentId;
   readonly item: FeedbackRequestItem;
+  readonly onAnswered: (() => void) | undefined;
 }) {
   const m = useMessages();
   const answer = useAtomCommand(serverEnvironment.answerFeedbackRequest, {
@@ -108,6 +116,7 @@ function PendingFeedbackRequest(props: {
       inFlight.current = false;
       setSubmitting(false);
     });
+    if (result._tag === "Success") props.onAnswered?.();
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
     pipe(
       squashAtomCommandFailure(result),

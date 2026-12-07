@@ -42,11 +42,18 @@ export function HandoffRequestCard(props: {
   readonly environmentId: EnvironmentId;
   readonly item: HandoffRequestItem;
   readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
+  readonly onAnswered?: (() => void) | undefined;
 }) {
   const m = useMessages();
   const display = handoffRequestDisplay(props.item, props.visibility, m);
   if (display.kind === "pending") {
-    return <PendingHandoffRequest environmentId={props.environmentId} item={props.item} />;
+    return (
+      <PendingHandoffRequest
+        environmentId={props.environmentId}
+        item={props.item}
+        onAnswered={props.onAnswered}
+      />
+    );
   }
   const Icon =
     display.kind === "pending-elsewhere" ? LockIcon : display.accepted ? CheckIcon : MinusIcon;
@@ -66,6 +73,7 @@ export function HandoffRequestCard(props: {
 function PendingHandoffRequest(props: {
   readonly environmentId: EnvironmentId;
   readonly item: HandoffRequestItem;
+  readonly onAnswered: (() => void) | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -129,6 +137,7 @@ function PendingHandoffRequest(props: {
       inFlight.current = false;
       setSubmitting(false);
     });
+    if (result._tag !== "Failure") props.onAnswered?.();
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
     setError(failure instanceof Error ? failure.message : gt`The thread could not be moved.`);

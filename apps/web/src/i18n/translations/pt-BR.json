@@ -23065,9 +23065,12 @@
   "882c5ef4374dc9a8": "Servidor desconectado.",
   "f7d4c85fc9eead53": "Nada corresponde ao filtro.",
   "f8de8a4d83ba3292": "Itens pendentes",
+  "29150f26a842d812": "Feedback",
   "c595e5bd53af90bb": "Senha ou link",
   "cd510d9826cff631": "Pergunta",
   "67cad465f4a84762": "Item pendente selecionado",
+  "ae17f3a85992941f": "Fluxos desativados",
+  "851798a4c85015c2": "Verificando",
   "839627296ed421c9": [
     "Servidor desconectado (",
     {
@@ -23089,6 +23092,9 @@
   "e613dacb15c3f52e": "Esta thread foi arquivada.",
   "734ccb95809a47c4": "Servidor desconectado.",
   "cf6b1ae6900f07b2": "Já respondido em outro lugar.",
+  "6a85aec23509ec0b": "Não está mais aguardando.",
+  "84eeba5c59ec7b50": "Esta conversa agora pede outra coisa.",
+  "7e2cd93808d697f2": "Verificando o que aconteceu…",
   "6fd1d5bd31362069": [
     {
       "i": 1,
@@ -23109,6 +23115,28 @@
       "v": "v"
     },
     " já foi resolvido, então não é possível responder novamente aqui."
+  ],
+  "f7b33eeb03524cf3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " parou de aguardar sem resposta, então não há nada para enviar."
+  ],
+  "cfc559dbc0a0d77b": [
+    "A solicitação que você escolheu em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não é a que a conversa mostra agora. Nada foi enviado."
+  ],
+  "0b931618ebcb9f55": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " saiu da lista. Nada foi enviado."
   ],
   "4b0fd90100b02f9e": "Próximo item",
   "ef942defa65dfa44": "Reconecte para ver se há itens esperando por você.",
@@ -23148,6 +23176,8 @@
     "? Pressione"
   ],
   "0982c1b3c4dea1bc": "Você pode ler esta solicitação, mas não respondê-la aqui.",
+  "4941c09b54d80842": "Reconecte para responder a esta solicitação.",
+  "7f84bf92a558c39f": "Carregando a solicitação…",
   "3c6f974e1c974ded": "Resposta personalizada",
   "558ce19a5f1458f3": "Ou digite sua própria resposta… (r)",
   "ad248eb1bb6e1bc4": "Digite sua resposta… (r)",
@@ -23190,6 +23220,8 @@
   "300e9670d16701f5": "Enviar resposta",
   "cb83e14ad717d5f0": "Próxima pergunta",
   "cc1a4638306a2fe8": "Reconecte para responder esta pergunta do fluxo de trabalho.",
+  "d61854e4365dd06a": "Os fluxos de trabalho estão desativados neste servidor. Ative-os para responder.",
+  "afdeac6d40e2bd89": "Aguardando a lista mais recente do servidor antes que você possa responder.",
   "55bfe8c12c88d994": "Aprovação MCP",
   "5ae2b3ee66548b5c": "Aprovação de permissão",
   "655d25b52bc24410": "Precisam de você: Alternar",

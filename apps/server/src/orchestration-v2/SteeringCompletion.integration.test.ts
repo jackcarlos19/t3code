@@ -1352,6 +1352,17 @@ it.effect("restarts the turn for an image when native steering takes text only",
         commandId: CommandId.make("feedback-pending"),
         feedbackStatus: "pending",
       });
+      // The thread list hears that the thread waits on the user.
+      const waiting = yield* orchestrator.getThreadShell(threadId);
+      assert.deepEqual(
+        waiting?.waitingCards?.map(({ id, kind }) => ({ id, kind })),
+        [{ id: card.turnItemId, kind: "feedback_request" }],
+      );
+      const snapshot = yield* orchestrator.getShellSnapshot();
+      assert.deepEqual(
+        snapshot.threads.find((thread) => thread.id === threadId)?.waitingCards,
+        waiting?.waitingCards,
+      );
       yield* TestClock.adjust("10 seconds");
       yield* orchestrator.dispatch({
         type: "message.dispatch",
@@ -1407,6 +1418,7 @@ it.effect("restarts the turn for an image when native steering takes text only",
         feedbackStatus: "sent",
         nodeId: card.nodeId,
       });
+      assert.isUndefined((yield* orchestrator.getThreadShell(threadId))?.waitingCards);
     }).pipe(Effect.provide(layer));
   }),
 );

@@ -22763,9 +22763,12 @@
   "882c5ef4374dc9a8": "Server disconnected.",
   "f7d4c85fc9eead53": "Nothing matches the filter.",
   "f8de8a4d83ba3292": "Waiting items",
+  "29150f26a842d812": "Feedback",
   "c595e5bd53af90bb": "Password or link",
   "cd510d9826cff631": "Question",
   "67cad465f4a84762": "Selected waiting item",
+  "ae17f3a85992941f": "Workflows off",
+  "851798a4c85015c2": "Checking",
   "839627296ed421c9": [
     "Server disconnected (",
     {
@@ -22787,6 +22790,9 @@
   "e613dacb15c3f52e": "This thread was archived.",
   "734ccb95809a47c4": "Server disconnected.",
   "cf6b1ae6900f07b2": "Already answered elsewhere.",
+  "6a85aec23509ec0b": "No longer waiting.",
+  "84eeba5c59ec7b50": "This thread asks for something else now.",
+  "7e2cd93808d697f2": "Checking what happened…",
   "6fd1d5bd31362069": [
     {
       "i": 1,
@@ -22807,6 +22813,28 @@
       "v": "v"
     },
     " was already resolved, so nothing here can answer it again."
+  ],
+  "f7b33eeb03524cf3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " stopped waiting without an answer, so there is nothing to send."
+  ],
+  "cfc559dbc0a0d77b": [
+    "The request you picked in ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is not the one the thread shows now. Nothing was sent."
+  ],
+  "0b931618ebcb9f55": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " left the list. Nothing was sent."
   ],
   "4b0fd90100b02f9e": "Next item",
   "ef942defa65dfa44": "Reconnect to check for items waiting on you.",
@@ -22846,6 +22874,8 @@
     "? Press"
   ],
   "0982c1b3c4dea1bc": "You can read this request but not respond to it here.",
+  "4941c09b54d80842": "Reconnect to answer this request.",
+  "7f84bf92a558c39f": "Loading the request…",
   "3c6f974e1c974ded": "Custom answer",
   "558ce19a5f1458f3": "Or type your own answer… (r)",
   "ad248eb1bb6e1bc4": "Type your answer… (r)",
@@ -22889,6 +22919,8 @@
   "300e9670d16701f5": "Submit answer",
   "cb83e14ad717d5f0": "Next question",
   "cc1a4638306a2fe8": "Reconnect to answer this workflow question.",
+  "d61854e4365dd06a": "Workflows are turned off on this server. Turn them on to answer.",
+  "afdeac6d40e2bd89": "Waiting for the server's latest list before you can answer.",
   "55bfe8c12c88d994": "MCP approval",
   "5ae2b3ee66548b5c": "Permission approval",
   "655d25b52bc24410": "Needs You: Toggle",

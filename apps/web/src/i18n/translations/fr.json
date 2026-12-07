@@ -23160,9 +23160,12 @@
   "882c5ef4374dc9a8": "Serveur déconnecté.",
   "f7d4c85fc9eead53": "Rien ne correspond au filtre.",
   "f8de8a4d83ba3292": "Éléments en attente",
+  "29150f26a842d812": "Commentaires",
   "c595e5bd53af90bb": "Mot de passe ou lien",
   "cd510d9826cff631": "Question",
   "67cad465f4a84762": "Élément en attente sélectionné",
+  "ae17f3a85992941f": "Workflows désactivés",
+  "851798a4c85015c2": "Vérification",
   "839627296ed421c9": [
     "Serveur déconnecté (",
     {
@@ -23184,6 +23187,9 @@
   "e613dacb15c3f52e": "Ce fil a été archivé.",
   "734ccb95809a47c4": "Serveur déconnecté.",
   "cf6b1ae6900f07b2": "Une réponse a déjà été donnée ailleurs.",
+  "6a85aec23509ec0b": "N’attend plus.",
+  "84eeba5c59ec7b50": "Ce fil demande maintenant autre chose.",
+  "7e2cd93808d697f2": "Vérification de ce qui s’est passé…",
   "6fd1d5bd31362069": [
     {
       "i": 1,
@@ -23204,6 +23210,28 @@
       "v": "v"
     },
     " a déjà été traité, il n’est donc pas possible d’y répondre à nouveau ici."
+  ],
+  "f7b33eeb03524cf3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " n’attend plus et n’a pas reçu de réponse : il n’y a rien à envoyer."
+  ],
+  "cfc559dbc0a0d77b": [
+    "La demande choisie dans ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " n’est pas celle que le fil affiche maintenant. Rien n’a été envoyé."
+  ],
+  "0b931618ebcb9f55": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " a quitté la liste. Rien n’a été envoyé."
   ],
   "4b0fd90100b02f9e": "Élément suivant",
   "ef942defa65dfa44": "Reconnectez-vous pour voir si des éléments vous attendent.",
@@ -23243,6 +23271,8 @@
     " ? Appuyez sur"
   ],
   "0982c1b3c4dea1bc": "Vous pouvez lire cette demande, mais pas y répondre ici.",
+  "4941c09b54d80842": "Reconnectez-vous pour répondre à cette demande.",
+  "7f84bf92a558c39f": "Chargement de la demande…",
   "3c6f974e1c974ded": "Réponse personnalisée",
   "558ce19a5f1458f3": "Ou saisissez votre propre réponse… (r)",
   "ad248eb1bb6e1bc4": "Saisissez votre réponse… (r)",
@@ -23285,6 +23315,8 @@
   "300e9670d16701f5": "Envoyer la réponse",
   "cb83e14ad717d5f0": "Question suivante",
   "cc1a4638306a2fe8": "Reconnectez-vous pour répondre à cette question du workflow.",
+  "d61854e4365dd06a": "Les workflows sont désactivés sur ce serveur. Activez-les pour répondre.",
+  "afdeac6d40e2bd89": "En attente de la dernière liste du serveur avant de pouvoir répondre.",
   "55bfe8c12c88d994": "Approbation MCP",
   "5ae2b3ee66548b5c": "Approbation d’autorisation",
   "655d25b52bc24410": "Vous attendent : Afficher/masquer",

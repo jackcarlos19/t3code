@@ -6,6 +6,7 @@ import {
   ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2ThreadShell,
   type WorkflowRunsSnapshot,
 } from "@t3tools/contracts";
@@ -18,6 +19,7 @@ import {
   needsYouQueue,
   needsYouStep,
   resolvePickedClosedReason,
+  threadShellCardItems,
   threadShellNeedsYouItem,
   workflowSnapshotNeedsYouItems,
   type NeedsYouFilter,
@@ -311,7 +313,7 @@ describe("needsYou.logic", () => {
       environmentId: envId,
       environmentLabel: "Laptop",
       snapshot,
-      disconnected: false,
+      availability: "live",
     });
     const all = [approval, question, workflowItem!];
 
@@ -340,7 +342,7 @@ describe("needsYou.logic", () => {
     expect(afterAnswer.map((item) => item.key)).toEqual([workflowItem!.key, approval.key]);
   });
 
-  it("distinguishes archived threads from items answered elsewhere", () => {
+  it("says answered elsewhere only when the server's record says the request was answered", () => {
     const thread = makeThreadShell("t-1", {
       pendingRuntimeRequest: {
         id: RuntimeRequestId.make("req-1"),
@@ -350,21 +352,65 @@ describe("needsYou.logic", () => {
     });
     const item = threadShellNeedsYouItem(thread, context)!;
     const key = scopedThreadKey(scopeThreadRef(envId, ThreadId.make("t-1")));
-
-    // Thread still present and active with no pending request -> answered elsewhere.
-    const activeResolved = new Map([[key, makeThreadShell("t-1")]]);
-    expect(resolvePickedClosedReason(item, activeResolved)).toBe("answered-elsewhere");
-
-    // Thread marked archived -> archived.
-    const archivedMap = new Map([
-      [key, makeThreadShell("t-1", { archivedAt: "2026-12-01T10:10:00.000Z" })],
+    const idle = new Map([[key, makeThreadShell("t-1")]]);
+    const asksAnother = new Map([
+      [
+        key,
+        makeThreadShell("t-1", {
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("req-2"),
+            kind: "command",
+            createdAt: utc("2026-12-01T10:01:00.000Z"),
+          },
+        }),
+      ],
     ]);
-    expect(resolvePickedClosedReason(item, archivedMap)).toBe("archived");
+    const reason = (
+      shells: ReadonlyMap<string, ReturnType<typeof makeThreadShell>>,
+      record: "answered" | "closed" | "waiting" | "unknown",
+      environmentConnected = true,
+    ) => resolvePickedClosedReason(item, shells, { environmentConnected, record });
 
-    // Thread dropped from active shell while server connected -> archived.
-    expect(resolvePickedClosedReason(item, new Map(), { environmentConnected: true })).toBe(
-      "archived",
-    );
+    expect(reason(idle, "answered")).toBe("answered-elsewhere");
+    expect(reason(idle, "closed")).toBe("closed");
+    expect(reason(idle, "unknown")).toBe("checking");
+    expect(reason(asksAnother, "waiting")).toBe("replaced");
+    expect(reason(idle, "unknown", false)).toBe("disconnected");
+    expect(
+      reason(
+        new Map([[key, makeThreadShell("t-1", { archivedAt: "2026-12-01T10:10:00.000Z" })]]),
+        "answered",
+      ),
+    ).toBe("archived");
+    expect(reason(new Map(), "unknown")).toBe("archived");
+  });
+
+  it("lists a thread's feedback and move cards beside its runtime requests", () => {
+    const thread = makeThreadShell("t-cards", { relationshipToParent: "subagent" });
+    const waiting = {
+      ...thread,
+      source: {
+        ...thread.source,
+        waitingCards: [
+          {
+            id: TurnItemId.make("card-feedback"),
+            kind: "feedback_request" as const,
+            createdAt: utc("2026-12-01T10:00:00.000Z"),
+          },
+          {
+            id: TurnItemId.make("card-move"),
+            kind: "handoff_request" as const,
+            createdAt: utc("2026-12-01T10:01:00.000Z"),
+          },
+        ],
+      },
+    };
+
+    expect(threadShellCardItems(waiting, context)).toMatchObject([
+      { card: "feedback_request", requestId: "card-feedback" },
+      { card: "handoff_request", requestId: "card-move" },
+    ]);
+    expect(threadShellCardItems(thread, context)).toEqual([]);
   });
 
   it("orders approval options with Approve first and Decline second", () => {

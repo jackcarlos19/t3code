@@ -118,7 +118,7 @@ export function WorkflowQuestionDetail({
     reportFailure: false,
   });
   const detail = useEnvironmentQuery(
-    item.disconnected
+    item.availability === "offline" || item.availability === "off"
       ? null
       : serverEnvironment.workflowRun({
           environmentId: item.environmentId,
@@ -139,7 +139,7 @@ export function WorkflowQuestionDetail({
   const reason = reasons.get(ask.key) ?? "";
   const armedChoice = view.choices.find((choice) => choice.value === armed) ?? null;
   const needsReason = armedChoice?.requireReason === true && reason.trim() === "";
-  const canDecide = canAnswer && !item.disconnected && submitting === null;
+  const canDecide = canAnswer && item.availability === "live" && submitting === null;
 
   const submitChoice = async (choice: WorkflowQuestionChoice) => {
     if (!canDecide || inFlightRef.current) return;
@@ -275,9 +275,15 @@ export function WorkflowQuestionDetail({
       </ScrollArea>
 
       <div className="shrink-0 border-t bg-card px-4 py-3">
-        {item.disconnected ? (
+        {item.availability !== "live" ? (
           <p className="text-xs text-muted-foreground">
-            <T>Reconnect to answer this workflow question.</T>
+            {item.availability === "offline" ? (
+              <T>Reconnect to answer this workflow question.</T>
+            ) : item.availability === "off" ? (
+              <T>Workflows are turned off on this server. Turn them on to answer.</T>
+            ) : (
+              <T>Waiting for the server's latest list before you can answer.</T>
+            )}
           </p>
         ) : (
           <>
