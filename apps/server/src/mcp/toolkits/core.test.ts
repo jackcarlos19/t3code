@@ -61,7 +61,7 @@ import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
-  Layer.provide(layerNoWalls),
+  Layer.provide(McpToolAccessTestkit.layerNoWalls),
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
@@ -71,13 +71,12 @@ const declaredFailure = (result: McpSchema.CallToolResult) => {
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
-import { layerNoWalls } from "../McpToolAccess.testkit.ts";
 
 const decodeMcpAttachmentInput = Schema.decodeUnknownEffect(McpAttachmentInput);
 const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);
 
 const layerThreadToolkit = McpHttpServer.layerThreadToolkit.pipe(
-  Layer.provide(layerNoWalls),
+  Layer.provide(McpToolAccessTestkit.layerNoWalls),
   Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
   Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
   Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
@@ -263,7 +262,7 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
   }).pipe(
     Effect.provide(
       McpHttpServer.layerHtmlToolkit.pipe(
-        Layer.provide(layerNoWalls),
+        Layer.provide(McpToolAccessTestkit.layerNoWalls),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(McpProviderSessions.layer),
         Layer.provide(ThreadViewers.layer),
@@ -327,7 +326,7 @@ it.effect("captures send_to_user results for providers that drop MCP outputs", (
   }).pipe(
     Effect.provide(
       McpHttpServer.layerMessageToolkit.pipe(
-        Layer.provide(layerNoWalls),
+        Layer.provide(McpToolAccessTestkit.layerNoWalls),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provideMerge(McpProviderSessions.layer),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
@@ -1097,7 +1096,7 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
   }).pipe(
     Effect.provide(
       McpHttpServer.layerAttachmentToolkit.pipe(
-        Layer.provide(layerNoWalls),
+        Layer.provide(McpToolAccessTestkit.layerNoWalls),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
         Layer.provide(AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer))),

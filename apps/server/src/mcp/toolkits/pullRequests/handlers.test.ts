@@ -49,7 +49,6 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as PullRequestsHandlers from "./handlers.ts";
 import { PullRequestsToolkit } from "./tools.ts";
-import { layerNoWalls } from "../../McpToolAccess.testkit.ts";
 
 const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
@@ -244,7 +243,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   const toolkit = yield* PullRequestsToolkit.pipe(
     Effect.provide(
       McpToolAccess.HandlersLayer.layer(PullRequestsHandlers.layer).pipe(
-        Layer.provide(layerNoWalls),
+        Layer.provide(McpToolAccessTestkit.layerNoWalls),
         Layer.provide(layerDependencies),
       ),
     ),

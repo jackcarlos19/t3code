@@ -41,7 +41,6 @@ import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as WorktreeMcpService from "../../WorktreeMcpService.ts";
 import * as WorktreeHandlers from "./handlers.ts";
 import { WorktreeToolkit } from "./tools.ts";
-import { layerNoWalls } from "../../McpToolAccess.testkit.ts";
 
 const threadId = ThreadId.make("thread:handoff");
 
@@ -195,7 +194,9 @@ const handoffFrom = <A, E>(
 
     const toolkit = yield* WorktreeToolkit.pipe(
       Effect.provide(
-        McpToolAccess.HandlersLayer.layer(WorktreeHandlers.layer).pipe(Layer.provide(layerNoWalls)),
+        McpToolAccess.HandlersLayer.layer(WorktreeHandlers.layer).pipe(
+          Layer.provide(McpToolAccessTestkit.layerNoWalls),
+        ),
       ),
     );
     return yield* test({

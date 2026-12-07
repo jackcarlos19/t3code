@@ -13,7 +13,6 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as WorkflowHandlers from "./handlers.ts";
 import { WorkflowToolkit } from "./tools.ts";
-import { layerNoWalls } from "../../McpToolAccess.testkit.ts";
 
 const fullAccess = { sessionId: "session-1", label: "t3 CLI", access: "full-access" } as const;
 const supervised = { sessionId: "session-2", label: "Bot", access: "approval-required" } as const;
@@ -23,7 +22,7 @@ const handlersWith = (
   scope: Partial<McpInvocationContext.McpInvocationScope> = {},
 ) =>
   McpToolAccess.HandlersLayer.layer(WorkflowHandlers.layer).pipe(
-    Layer.provide(layerNoWalls),
+    Layer.provide(McpToolAccessTestkit.layerNoWalls),
     Layer.provideMerge(
       Layer.mergeAll(
         NodeCrypto.layer,
@@ -199,7 +198,7 @@ it.effect(
       }).pipe(
         Effect.provide(
           McpHttpServer.toolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer).pipe(
-            Layer.provide(layerNoWalls),
+            Layer.provide(McpToolAccessTestkit.layerNoWalls),
             Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
             Layer.provide(NodeCrypto.layer),
             Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
