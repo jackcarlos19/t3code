@@ -552,6 +552,7 @@ export interface ThreadManagementServiceShape {
     ThreadManagementBackgroundWaitError
   >;
   readonly stopDelegatedTasks: (input: {
+    readonly projectId?: ProjectId | undefined;
     readonly remoteDispatch?: Orchestrator.OrchestratorV2["Service"]["dispatch"];
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
@@ -1890,7 +1891,7 @@ const make = Effect.gen(function* () {
       if (task.childThreadId === null) {
         // A task in a linked environment ends here; its follower then stops it there.
         // One with its result keeps it, but its thread there may run follow-up work.
-        if (task.remoteChild === undefined) continue;
+        if (task.remoteChild === undefined || input.projectId !== undefined) continue;
         const commandId = CommandId.make(`${input.commandId}:stop:${task.id}`);
         yield* (input.remoteDispatch ?? dispatch)(
           task.result === null
@@ -1927,6 +1928,11 @@ const make = Effect.gen(function* () {
       if (stoppedChildThreadIds.has(threadId)) continue;
       stoppedChildThreadIds.add(threadId);
       yield* Effect.gen(function* () {
+        if (input.projectId !== undefined) {
+          const shell = yield* orchestrator.getThreadShell(threadId);
+          if (shell === null || shell.deletedAt !== null || shell.projectId !== input.projectId)
+            return;
+        }
         let shouldStop = activeChildThreadIds.has(threadId);
         let hasAppOwnedChildren = true;
         if (!shouldStop) {
@@ -1953,7 +1959,12 @@ const make = Effect.gen(function* () {
           });
         }
         if (hasAppOwnedChildren) {
-          yield* stopDelegatedTasks({ threadId, commandId: input.commandId, reason: input.reason });
+          yield* stopDelegatedTasks({
+            threadId,
+            commandId: input.commandId,
+            projectId: input.projectId,
+            reason: input.reason,
+          });
         }
       }).pipe(
         Effect.catch((error) =>

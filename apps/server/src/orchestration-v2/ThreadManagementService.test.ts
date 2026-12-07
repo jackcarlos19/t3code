@@ -1180,3 +1180,69 @@ it.effect("Force stop refuses once a newer run has started, before killing anyth
     expect(killed).toBe(false);
   }),
 );
+
+it.effect("limits a project's recursive stop to its local descendants", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("own");
+    const parent = ThreadId.make("parent");
+    const ownChild = ThreadId.make("local-child");
+    const movedChild = ThreadId.make("moved-child");
+    const reads: ThreadId[] = [];
+    const commands: string[] = [];
+    const localTask = (childThreadId: ThreadId) => ({
+      origin: "app_owned",
+      childThreadId,
+      status: "running",
+    });
+    const layer = ThreadManagementService.layer.pipe(
+      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+      Layer.provide(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadShell: (id) =>
+            Effect.succeed({
+              id,
+              deletedAt: null,
+              projectId: id === movedChild ? ProjectId.make("other") : projectId,
+            } as never),
+          getThreadRecords: (id) =>
+            Effect.sync(() => {
+              reads.push(id);
+              const subagents =
+                id === parent
+                  ? [localTask(ownChild)]
+                  : id === ownChild
+                    ? [
+                        localTask(movedChild),
+                        {
+                          id: "remote-task",
+                          origin: "app_owned",
+                          childThreadId: null,
+                          remoteChild: {},
+                          result: null,
+                        },
+                      ]
+                    : [];
+              return { subagents } as unknown as OrchestrationV2ThreadProjection;
+            }),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              commands.push(command.type === "thread.stop" ? command.threadId : command.type);
+              return { sequence: 1, storedEvents: [] } as never;
+            }),
+        }),
+      ),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(layerReceiptsTest),
+    );
+    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+      Effect.provide(layer),
+    );
+    yield* service.stopDelegatedTasks({
+      threadId: parent,
+      commandId: CommandId.make("stop"),
+      projectId,
+    });
+    expect(commands).toEqual([ownChild]);
+    expect(reads).toEqual([parent, ownChild]);
+  }),
+);

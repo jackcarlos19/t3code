@@ -1,3 +1,4 @@
+import * as WallPullRequests from "../../../pullRequest/PullRequestService.ts";
 // @effect-diagnostics nodeBuiltinImport:off - a directory junction needs no privilege on Windows.
 import * as NodeFSP from "node:fs/promises";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
@@ -1105,7 +1106,11 @@ it.effect("a walled agent cannot delete its own project, which would take its wa
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
         McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
-          Layer.provide(layerWalled(projectId, { [callerThread.id]: projectId })),
+          Layer.provide(
+            layerWalled(projectId, { [callerThread.id]: projectId }).pipe(
+              Layer.provide(Layer.mock(WallPullRequests.PullRequestService)({})),
+            ),
+          ),
           Layer.provide(dependencies),
         ),
       ),

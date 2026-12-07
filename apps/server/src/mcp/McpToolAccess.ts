@@ -32,6 +32,7 @@ import {
   callerLinkOrigin,
 } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import { WalledAgent } from "./WalledAgent.ts";
 import * as McpWall from "./McpWall.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import {
@@ -545,12 +546,18 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
     handlers[name] = (params: unknown) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
-        const toHub =
-          tool !== undefined &&
-          (yield* wall.check(scope, name, reachOf(tool, toolWall, params, scope), params));
+        const access = yield* wall.check(
+          scope,
+          name,
+          tool === undefined ? Effect.succeed("beyond") : reachOf(tool, toolWall, params, scope),
+          params,
+        );
         return yield* (
           handle as (params: unknown) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>
-        )(params).pipe(Effect.provideService(McpWall.HubMessage, toHub));
+        )(params).pipe(
+          Effect.provideService(McpWall.HubMessage, access?.toHub ?? false),
+          Effect.provideService(WalledAgent, access?.agent),
+        );
       }).pipe(
         Effect.tapError(
           Effect.fnUntraced(function* (error) {

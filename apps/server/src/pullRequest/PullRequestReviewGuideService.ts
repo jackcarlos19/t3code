@@ -13,6 +13,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import {
   PullRequestOperationError,
+  type ProjectId,
   type PullRequestDetail,
   type PullRequestRef,
   type PullRequestReviewGuide,
@@ -27,6 +28,7 @@ import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
+import { WalledAgent } from "../mcp/WalledAgent.ts";
 import * as ServerConfig from "../config.ts";
 import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -57,7 +59,8 @@ export class PullRequestReviewGuideService extends Context.Service<
   }
 >()("t3/pullRequest/PullRequestReviewGuideService") {}
 
-const keyString = (key: ThreadPullRequestKey) => `${key.host}/${key.repository}#${key.number}`;
+const keyString = (key: ThreadPullRequestKey, projectId?: ProjectId) =>
+  JSON.stringify([key.host, key.repository, key.number, projectId]);
 
 const nowIso = Clock.currentTimeMillis.pipe(
   Effect.map((millis) => DateTime.formatIso(DateTime.makeUnsafe(millis))),
@@ -82,9 +85,14 @@ const make = Effect.gen(function* () {
   const keyFor = Effect.fn("PullRequestReviewGuideService.keyFor")(function* (
     input: PullRequestRef,
   ) {
-    const project = Option.getOrUndefined(
-      yield* projects.getShell(input.projectId).pipe(Effect.orElseSucceed(() => Option.none())),
-    );
+    const agent = yield* WalledAgent;
+    const project = agent
+      ? input.host && input.projectId === agent.projectId
+        ? yield* agent.checkout({ ...input, host: input.host })
+        : undefined
+      : Option.getOrUndefined(
+          yield* projects.getShell(input.projectId).pipe(Effect.orElseSucceed(() => Option.none())),
+        );
     const key = pullRequestSyncKey(input, project?.repositoryIdentity ?? undefined);
     if (key === null || project === undefined) {
       return yield* new PullRequestOperationError({
@@ -92,7 +100,12 @@ const make = Effect.gen(function* () {
         detail: "Could not identify this pull request's host.",
       });
     }
-    return { key, workspaceRoot: project.workspaceRoot, identity: project.repositoryIdentity };
+    return {
+      key,
+      scopedProject: agent?.projectId,
+      workspaceRoot: project.workspaceRoot,
+      identity: project.repositoryIdentity,
+    };
   });
 
   const requireOwnRepository = Effect.fn("PullRequestReviewGuideService.requireOwnRepository")(
@@ -112,8 +125,8 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const readStored = (key: ThreadPullRequestKey) =>
-    guides.get(key).pipe(
+  const readStored = (key: ThreadPullRequestKey, scopedProject?: ProjectId) =>
+    guides.get(key, scopedProject).pipe(
       Effect.mapError(
         (cause) =>
           new PullRequestOperationError({
@@ -128,14 +141,14 @@ const make = Effect.gen(function* () {
   const get: PullRequestReviewGuideService["Service"]["get"] = Effect.fn(
     "PullRequestReviewGuideService.get",
   )(function* (input) {
-    const { key } = yield* keyFor(input);
+    const { key, scopedProject } = yield* keyFor(input);
     const [guide, detail, current] = yield* Effect.all(
-      [readStored(key), pullRequests.detail(input), Ref.get(runs)],
+      [readStored(key, scopedProject), pullRequests.detail(input), Ref.get(runs)],
       { concurrency: "unbounded" },
     );
     return {
       guide,
-      run: current.get(keyString(key)) ?? null,
+      run: current.get(keyString(key, scopedProject)) ?? null,
       currentHeadSha: detail.headSha ?? null,
     };
   });
@@ -425,7 +438,7 @@ const make = Effect.gen(function* () {
     };
     yield* ownership.withPermits(1)(
       Effect.gen(function* () {
-        if (yield* owns) yield* guides.put(key, guide);
+        if (yield* owns) yield* guides.put(key, guide, input.projectId);
       }),
     );
   });
@@ -457,13 +470,16 @@ const make = Effect.gen(function* () {
         detail: "Review guides are off. Turn them on in Settings → Source control & issues.",
       });
     }
-    const { key, workspaceRoot, identity } = yield* keyFor(input);
+    const { key, scopedProject, workspaceRoot, identity } = yield* keyFor(input);
     const locator = yield* requireOwnRepository(key, identity);
-    const runKey = keyString(key);
+    const runKey = keyString(key, scopedProject);
     yield* pullRequests.invalidate({ reference: input });
-    const [detail, stored] = yield* Effect.all([pullRequests.detail(input), readStored(key)], {
-      concurrency: "unbounded",
-    });
+    const [detail, stored] = yield* Effect.all(
+      [pullRequests.detail(input), readStored(key, scopedProject)],
+      {
+        concurrency: "unbounded",
+      },
+    );
     const currentHeadSha = detail.headSha ?? null;
     if (currentHeadSha === null) {
       return yield* new PullRequestOperationError({

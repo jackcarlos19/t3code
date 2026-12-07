@@ -63,10 +63,13 @@ model.
   work by URL, repository or retry key resolves it in its table entry with the lookup its handler
   uses. The wall fails closed: a target it cannot place (an unknown or deleted id, or an
   unresolved link or URL) is refused, and so is a caller whose thread or project is gone, since
-  deleting a project also clears its override. Pull request tools find work by repository across
-  every project, and links and watches are read later without any caller, so
-  [`PullRequestService`](../../apps/server/src/pullRequest/PullRequestService.ts) itself refuses to
-  route a walled project's pull request through another project's checkout. A workflow run
+  deleting a project also clears its override. Each walled invocation carries the caller's project into both
+  resolution and execution. Pull request tools and guides match the primary or a tracked checkout.
+  Saved links pass the same ownership check before counts, stacks and pagination are built.
+  Guide reads also check which project generated the text. Issue tools resolve URLs, repository
+  aliases and standalone tracker keys against this project's bindings. The tracker confirms the
+  canonical issue before the agent receives its details. Background pull request syncs enforce the
+  repository rule through `PullRequestService` even without an agent. A workflow run
   picks its own modes, so only a caller at the broadest mode a thread may run in here (full access,
   or an administrator's ceiling below it) can start or change runs, change what workflows store, or
   read webhook paths. Narrower callers can still read runs.

@@ -113,7 +113,7 @@ export const idleThreadProjection = (
 /** For toolkit tests that never wall a caller in; `McpWall.test.ts` drives the real wall. */
 export const layerNoWalls = Layer.succeed(
   McpWall.McpWall,
-  McpWall.McpWall.of({ check: () => Effect.succeed(false) }),
+  McpWall.McpWall.of({ check: () => Effect.undefined }),
 );
 
 /** The real wall, with `projectId` walled and each thread in `threads` placed in its project. */

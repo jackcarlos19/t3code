@@ -6,11 +6,14 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
+import * as SqlClient from "effect/sql/SqlClient";
 import {
   ProjectId,
+  ProviderInstanceId,
   GitCommandError,
   type PullRequestActivity,
   type PullRequestDetail,
@@ -170,9 +173,9 @@ const makeLayer = (input: {
           const repository = yield* PullRequestReviewGuides.PullRequestReviewGuideRepository;
           return {
             get: repository.get,
-            put: (key, guide) =>
+            put: (key, guide, projectId) =>
               repository
-                .put(key, guide)
+                .put(key, guide, projectId)
                 .pipe(Effect.tap(() => Deferred.succeed(input.stored, undefined))),
           } satisfies PullRequestReviewGuides.PullRequestReviewGuideRepository["Service"];
         }),
@@ -364,6 +367,41 @@ const startSingleBranchRun = (input: {
   });
 
 it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideService", (it) => {
+  it.effect("scopes saved guides to the project that generated them", () =>
+    Effect.gen(function* () {
+      const store = yield* PullRequestReviewGuides.PullRequestReviewGuideRepository.pipe(
+        Effect.provide(PullRequestReviewGuides.layer),
+      );
+      const key = { host: "github.com", repository: "example/shared", number: 31 };
+      const guide = {
+        headSha: "123abc",
+        generatedAt: "2026-01-01T00:00:00Z",
+        modelSelection: { instanceId: ProviderInstanceId.make("test"), model: "test" },
+        stops: [],
+      };
+      const sql = yield* SqlClient.SqlClient;
+      const otherProject = ProjectId.make("other");
+      const legacy = { ...guide, generatedAt: "2025-12-31T00:00:00Z" };
+      yield* sql`
+        INSERT INTO pull_request_review_guides (host, repository, number, guide_json)
+        VALUES (${key.host}, ${key.repository}, ${key.number}, ${JSON.stringify(legacy)})
+      `;
+      assert.deepStrictEqual(Option.getOrNull(yield* store.get(key)), legacy);
+      assert.isTrue(Option.isNone(yield* store.get(key, projectId)));
+
+      const otherGuide = { ...guide, generatedAt: "2026-01-02T00:00:00Z" };
+      const regenerated = { ...guide, generatedAt: "2026-01-03T00:00:00Z" };
+      yield* store.put(key, guide, projectId);
+      assert.isTrue(Option.isNone(yield* store.get(key, otherProject)));
+      yield* store.put(key, otherGuide, otherProject);
+      assert.deepStrictEqual(Option.getOrNull(yield* store.get(key, projectId)), guide);
+      yield* store.put(key, regenerated, projectId);
+      assert.deepStrictEqual(Option.getOrNull(yield* store.get(key, otherProject)), otherGuide);
+      assert.deepStrictEqual(Option.getOrNull(yield* store.get(key, projectId)), regenerated);
+      assert.deepStrictEqual(Option.getOrNull(yield* store.get(key)), regenerated);
+    }),
+  );
+
   it.effect.each([
     {
       name: "a head that is not a commit hash",

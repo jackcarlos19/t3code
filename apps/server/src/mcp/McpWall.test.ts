@@ -1,3 +1,4 @@
+import * as WallPullRequests from "../pullRequest/PullRequestService.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
@@ -140,6 +141,7 @@ const makeWorld = (
       ),
   });
   const wallLayer = McpWall.layer.pipe(
+    Layer.provide(Layer.mock(WallPullRequests.PullRequestService)({})),
     Layer.provide(ServerSettings.layerTest(settings)),
     Layer.provide(threads),
     Layer.provide(projects),

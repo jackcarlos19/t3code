@@ -13,6 +13,7 @@ import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { WalledAgent } from "../../WalledAgent.ts";
 import * as McpWall from "../../McpWall.ts";
 import {
   dispatchFailure,
@@ -182,6 +183,16 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, walls, {
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const { projection } = yield* readThread(input.threadId, ["contextTransfers"]);
+        const agent = yield* WalledAgent;
+        if (agent) {
+          for (const id of new Set(
+            projection.contextTransfers.flatMap((entry) => [
+              entry.sourceThreadId,
+              entry.targetThreadId,
+            ]),
+          ))
+            yield* agent.checkThread(id);
+        }
         return {
           transfers: projection.contextTransfers.map(
             ({ id, sourceThreadId, targetThreadId, status }) => ({

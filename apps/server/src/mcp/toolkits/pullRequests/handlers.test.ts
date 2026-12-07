@@ -207,7 +207,8 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       listShells: () => Effect.succeed(options.projects ?? (project ? [project] : [])),
     }),
     Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({
-      get: () => Effect.succeed(NO_GUIDE),
+      get: (input) =>
+        Ref.update(guideRequests, (recorded) => [...recorded, input]).pipe(Effect.as(NO_GUIDE)),
       generate: (input) =>
         Ref.update(guideRequests, (recorded) => [...recorded, input]).pipe(
           Effect.andThen(
@@ -300,6 +301,59 @@ describe("pull request toolkit handlers", () => {
     }),
   );
 
+  it.effect("keeps a shared tracked repository's guides in the caller's project", () =>
+    Effect.gen(function* () {
+      const caller = {
+        ...makeProject(null),
+        trackedFolders: [{ name: "shared", path: "/workspace/shared" }],
+      };
+      const other = { ...makeProject(), id: ProjectId.make("other") };
+      const harness = yield* makeHarness({
+        walled: true,
+        project: caller,
+        projects: [other, caller],
+        pullRequests: {
+          projectCheckouts: () =>
+            Effect.succeed(() => ({ ...makeProject(), workspaceRoot: "/workspace/shared" })),
+        },
+      });
+      yield* harness.call("write_pull_request_guides", {
+        pullRequests: [{ url: makeLink(1).url }],
+      });
+      yield* harness.call("read_pull_request_guide", { url: makeLink(1).url });
+      expect((yield* Ref.get(harness.guideRequests)).map((ref) => ref.projectId)).toEqual([
+        PROJECT_ID,
+        PROJECT_ID,
+      ]);
+    }),
+  );
+
+  it.effect("lists and unlinks only saved rows owned by the walled project", () =>
+    Effect.gen(function* () {
+      const own = makeLink(1, { headBranch: "one" });
+      const other = makeLink(2, {
+        headBranch: "two",
+        repository: "other/repo",
+        url: "https://github.com/other/repo/pull/2",
+      });
+      const harness = yield* makeHarness({
+        walled: true,
+        thread: makeThread([other, own]),
+        pullRequests: {
+          projectCheckouts: () =>
+            Effect.succeed((ref) =>
+              ref.repository === own.repository ? makeProject() : undefined,
+            ),
+        },
+      });
+      const result = yield* harness.call("list_thread_pull_requests", {});
+      expect(result.pullRequests.map((row) => row.number)).toEqual([1]);
+      const removed = yield* harness.call("unlink_pull_requests", { states: ["open"] });
+      expect(removed.unlinkedCount).toBe(1);
+      expect(removed.remaining).toBe(0);
+    }),
+  );
+
   it.effect("keeps a walled agent from pull requests another project's checkout serves", () =>
     Effect.gen(function* () {
       const otherId = ProjectId.make("project-2");
@@ -309,8 +363,8 @@ describe("pull request toolkit handlers", () => {
         projects: [makeProject(), other],
         walled: true,
         pullRequests: {
-          routedProjectId: (ref) =>
-            Effect.succeed(ref.repository === "other/repo" ? otherId : PROJECT_ID),
+          projectCheckouts: () =>
+            Effect.succeed((ref) => (ref.repository === "other/repo" ? undefined : makeProject())),
         },
       });
       const elsewhere = "https://github.com/other/repo/pull/5";

@@ -56,6 +56,7 @@ import * as WorkspaceFolders from "../../../workspace/WorkspaceFolders.ts";
 import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { WalledAgent, visibleLinks } from "../../WalledAgent.ts";
 import * as McpWall from "../../McpWall.ts";
 import { threadNotFound } from "../../threadAccess.ts";
 import {
@@ -391,14 +392,18 @@ const makeLocateAll = Effect.gen(function* () {
             Effect.orElseSucceed(() => null),
             Effect.map((shell) => shell ?? undefined),
           );
-    const known = yield* projects
-      .listShells()
-      .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
+    const agent = yield* WalledAgent;
+    const known = agent
+      ? []
+      : yield* projects
+          .listShells()
+          .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
+    const callerProjectId = agent?.projectId ?? callerThread?.projectId;
     const callerProject =
-      callerThread === undefined
+      callerProjectId === undefined
         ? undefined
         : yield* pullRequests
-            .addressedProject(callerThread.projectId)
+            .addressedProject(callerProjectId)
             .pipe(Effect.mapError((cause) => new PullRequestListFailedError({ cause })));
     // A pull request named by host and repository builds its URL through the project that holds
     // it, which need not be the caller's.
@@ -412,13 +417,16 @@ const makeLocateAll = Effect.gen(function* () {
         : callerProject;
     return yield* Effect.forEach(targets, (input) =>
       resolveTarget(input, urlProject(input)).pipe(
-        Effect.map((target) => ({
-          input,
-          target,
-          project: projectForPullRequest(known, target, callerProject),
-          callerProject,
-          failure: null,
-        })),
+        Effect.flatMap((target) =>
+          (agent
+            ? sourceControlDefinitions.parseChangeRequestUrl(target.url)
+              ? agent.checkout(target)
+              : Effect.undefined
+            : Effect.succeed(projectForPullRequest(known, target, callerProject))
+          ).pipe(
+            Effect.map((project) => ({ input, target, project, callerProject, failure: null })),
+          ),
+        ),
         Effect.catch((error) =>
           Effect.succeed({
             input,
@@ -473,7 +481,7 @@ const make = Effect.gen(function* () {
     if (Option.isNone(thread) || thread.value.deletedAt !== null) {
       return yield* threadNotFound(engine, scope, threadId, `Thread ${threadId} was not found.`);
     }
-    return thread.value;
+    return yield* visibleLinks(thread.value);
   });
 
   const projectOf = (
@@ -707,6 +715,8 @@ const make = Effect.gen(function* () {
       repository: target.repository,
       number: target.number,
     };
+    const agent = yield* WalledAgent;
+    if (agent && !(yield* agent.checkout(target))) return yield* agent.refuse;
     if (input.number === undefined && opened !== undefined && opened.snapshot === null) {
       // Not synced yet, so only the host knows which branch it was opened from.
       const summary = yield* pullRequests.summary(ref).pipe(Effect.mapError(forgeFailure));
@@ -1108,7 +1118,7 @@ const make = Effect.gen(function* () {
         }
         // Hosts readable without a checkout (GitHub, Bitbucket, Forgejo) are read through the
         // caller's project; PullRequestService decides whether the host allows that.
-        const project = entry?.project ?? entry?.callerProject;
+        const project = entry?.project ?? ((yield* WalledAgent) ? undefined : entry?.callerProject);
         if (entry === undefined || entry.target === null || project === undefined) {
           return yield* new PullRequestProjectNotFoundError({
             repository: entry?.target.repository ?? input.repository ?? "",
@@ -1548,7 +1558,6 @@ const make = Effect.gen(function* () {
 // write, so tools that only act on a pull request are "own".
 const walls = Effect.gen(function* () {
   const locateAll = yield* makeLocateAll;
-  const pullRequests = yield* PullRequestService.PullRequestService;
   // A pull request kept on a thread or in a guide is read later, so the wall places it now, in
   // the project whose checkout the service routes it through.
   const routedReach = (
@@ -1556,25 +1565,10 @@ const walls = Effect.gen(function* () {
     scope: McpInvocationContext.McpInvocationScope,
   ) =>
     locateAll(targets).pipe(
-      Effect.flatMap((located) =>
-        Effect.forEach(located, ({ target, callerProject }) =>
-          target === null || callerProject === undefined
-            ? Effect.succeedNone
-            : pullRequests
-                .routedProjectId({
-                  projectId: callerProject.id,
-                  host: target.host,
-                  repository: target.repository,
-                  number: target.number,
-                })
-                .pipe(Effect.option),
-        ),
-      ),
-      Effect.map((routed) =>
-        Option.match(Option.all(routed), {
-          onNone: (): McpWall.Reach => "unknown",
-          onSome: (projects): McpWall.Reach => ({ projects }),
-        }),
+      Effect.map((entries): McpWall.Reach =>
+        entries.every((entry) => entry.project !== undefined)
+          ? { projects: entries.flatMap((entry) => entry.project?.id ?? []) }
+          : "unknown",
       ),
       Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
       Effect.mapError(
@@ -1589,11 +1583,11 @@ const walls = Effect.gen(function* () {
         urls.map((url) => ({ url })),
         scope,
       ),
-    unlink_pull_request: "own",
+    unlink_pull_request: (input, scope) => routedReach([input], scope),
     unlink_pull_requests: "own",
     list_thread_pull_requests: "own",
     watch_pull_request: (input, scope) => routedReach([input], scope),
-    unwatch_pull_request: "own",
+    unwatch_pull_request: (input, scope) => routedReach([input], scope),
     write_pull_request_guides: ({ pullRequests: targets }, scope) => routedReach(targets, scope),
     read_pull_request_guide: (input, scope) => routedReach([input], scope),
     pull_request_read: "own",

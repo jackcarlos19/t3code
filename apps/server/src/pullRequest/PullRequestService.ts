@@ -81,6 +81,7 @@ import {
   SourceControlProviderKind,
   type ThreadPullRequestKey,
 } from "@t3tools/contracts";
+import { ownPullRequestRepositories, pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 import { isProjectWalled, resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
@@ -272,12 +273,13 @@ export class PullRequestService extends Context.Service<
     readonly addressedProject: (
       projectId: ProjectId,
     ) => Effect.Effect<OrchestrationProjectShell | undefined, PullRequestError>;
-    /**
-     * The project whose checkout serves the pull request, ignoring walls, so the project wall can
-     * name the project it refuses. Reads and writes refuse a walled project's pull request that
-     * another project's checkout serves.
-     */
-    readonly routedProjectId: (input: PullRequestRef) => Effect.Effect<ProjectId, PullRequestError>;
+    /** Resolve repository keys against a single snapshot of this project’s primary and tracked checkouts. */
+    readonly projectCheckouts: (
+      projectId: ProjectId,
+    ) => Effect.Effect<
+      (key: ThreadPullRequestKey) => OrchestrationProjectShell | undefined,
+      PullRequestError
+    >;
     readonly threadComments: (
       input: PullRequestThreadCommentsInput,
     ) => Effect.Effect<PullRequestThreadCommentsResult, PullRequestError>;
@@ -1294,6 +1296,43 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const ownRoute = (ref: PullRequestRef, supported: ReadonlyArray<SupportedProject>) => {
+    const repository = ref.repository.trim().toLowerCase();
+    const host = ref.host?.trim().toLowerCase();
+    for (const candidate of supported) {
+      if (
+        candidate.repository.toLowerCase() === repository &&
+        (host === undefined || host === candidate.host)
+      )
+        return candidate;
+      const identity = candidate.project.repositoryIdentity;
+      const key = pullRequestSyncKey(ref, identity);
+      if (key === null) continue;
+      const match = ownPullRequestRepositories(identity).find(
+        ({ key: own }) => own.host === key.host && own.repository === key.repository,
+      );
+      if (match === undefined) continue;
+      // Azure's provider uses its checkout's bare repository selector.
+      return candidate.repositoryKey !== null
+        ? candidate
+        : {
+            ...candidate,
+            repository: key.repository,
+            remote: sourceControlDefinitions.repositoryKeyFromRemote(match.locator.remoteUrl),
+          };
+    }
+    return undefined;
+  };
+
+  const projectCheckouts: PullRequestService["Service"]["projectCheckouts"] = (projectId) =>
+    listWorkspaceProjects({ projectId }).pipe(
+      Effect.map(
+        ({ supported }) =>
+          (key: ThreadPullRequestKey) =>
+            ownRoute({ ...key, projectId }, supported)?.project,
+      ),
+    );
+
   // Azure derives organization from the checkout; require the matching repository.
   const routeProject = (ref: PullRequestRef): Effect.Effect<SupportedProject, PullRequestError> =>
     listWorkspaceProjects({ projectId: ref.projectId }).pipe(
@@ -1404,13 +1443,7 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  // A walled project reaches pull requests only through its own checkouts, whoever asks, so work
-  // linked or watched on its threads never routes into another project either.
-  const requireProject = Effect.fnUntraced(function* (
-    ref: PullRequestRef,
-  ): Effect.fn.Return<SupportedProject, PullRequestError> {
-    const project = yield* routeProject(ref);
-    if (project.project.id === ref.projectId) return project;
+  const requireProject = Effect.fnUntraced(function* (ref: PullRequestRef) {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError(
         (cause) =>
@@ -1421,20 +1454,15 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
-    if (!isProjectWalled(settings, ref.projectId)) return project;
-    yield* Effect.logInfo("pull-request.project-wall.refused", {
-      projectId: ref.projectId,
-      routedProjectId: project.project.id,
-    });
+    if (!isProjectWalled(settings, ref.projectId)) return yield* routeProject(ref);
+    const { supported } = yield* listWorkspaceProjects({ projectId: ref.projectId });
+    const own = ownRoute(ref, supported);
+    if (own !== undefined) return own;
     return yield* new PullRequestOperationError({
       operation: "resolveRepository",
-      detail:
-        "This project is walled, and this pull request is in another project's repository. Walled projects reach only their own repositories' pull requests; report to the hub project for anything else.",
+      detail: "This project is walled. Use one of its repositories or report to the hub project.",
     });
   });
-
-  const routedProjectId: PullRequestService["Service"]["routedProjectId"] = (input) =>
-    routeProject(input).pipe(Effect.map((project) => project.project.id));
 
   const resolveCanonicalRef = Effect.fn("PullRequestService.canonicalRef")(function* <
     I extends PullRequestRef,
@@ -5011,7 +5039,7 @@ export const make = Effect.gen(function* () {
     changes,
     servesProject,
     addressedProject,
-    routedProjectId,
+    projectCheckouts,
     preview: credentialCached(preview),
     threadComments,
     diff: credentialCached(diff),

@@ -565,6 +565,25 @@ describe("IssueService with a standalone tracker", () => {
         ),
       ).toMatchObject({ projectId: "home", issue: { title: "second" } });
 
+      const readAccounts: string[] = [];
+      const local = yield* twoAccounts({
+        getIssue: (input) =>
+          Effect.map(asWhom, (account) => {
+            readAccounts.push(account);
+            return {
+              ...issue(input.key),
+              url: "https://linear.app/acme/issue/ENG-1/canonical-title",
+            };
+          }),
+      });
+      const elsewhere = "https://linear.app/other-workspace/issue/ENG-1/old-title";
+      yield* local.resolveUrl(elsewhere, "work" as ProjectId, "own-binding");
+      expect(readAccounts).toEqual([]);
+      expect(
+        yield* local.resolveUrl(elsewhere, "work" as ProjectId, "own").pipe(Effect.flip),
+      ).toMatchObject({ reason: "not-found" });
+      expect(readAccounts).toEqual(["first"]);
+
       // One refused key leaves the group usable, even on a continuation that skips the other.
       const refusing = (refused: ReadonlyArray<string>) =>
         twoAccounts({

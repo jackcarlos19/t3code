@@ -16,6 +16,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 
+import * as PullRequests from "../pullRequest/PullRequestService.ts";
+import { WalledAgent } from "./WalledAgent.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -29,7 +31,7 @@ import { candidateThreadIds, readableDelegatedTaskId, unavailable } from "./thre
  * How far one tool call reaches past its calling thread. Every MCP tool states its reach in its
  * toolkit's walls table (`McpToolAccess.toLayer`), and `McpToolAccess` checks it on every call.
  * Thread and project ids in the call's parameters are checked whatever the reach says. A tool
- * that finds its work by URL, repository or retry key returns the project it found.
+ * that resolves a URL, repository or retry key checks the resulting owner.
  */
 export type Reach =
   /** The calling thread, its own project, or nothing that belongs to a project. */
@@ -72,7 +74,9 @@ export const scheduledTaskReach = (
   scheduledTasks.list().pipe(
     Effect.map(({ tasks }): Reach => {
       const task = tasks.find((candidate) => candidate.id === scheduledTaskId);
-      return task === undefined ? missing : { projects: [task.projectId] };
+      return task === undefined
+        ? missing
+        : { projects: [task.projectId], threads: task.threadId == null ? [] : [task.threadId] };
     }),
     Effect.mapError(unavailable),
   );
@@ -129,14 +133,18 @@ export class McpWall extends Context.Service<
      * Refuses a call from an agent in a walled project that reaches past it, and shows the
      * refusal in the calling thread. Unwalled callers and clients outside a thread pass without
      * `reach` running, so a lookup it needs costs nothing outside a wall. Anything the wall
-     * cannot place is refused. Succeeds with whether the call is a message into the hub.
+     * cannot place is refused. Walled handlers receive the same project scope as their lookup.
      */
     readonly check: (
       scope: McpInvocationContext.McpInvocationScope,
       tool: string,
       reach: Effect.Effect<Reach, OrchestratorMcpFailure>,
       params: unknown,
-    ) => Effect.Effect<boolean, OrchestratorMcpFailure>;
+    ) => Effect.Effect<
+      | { readonly agent: NonNullable<typeof WalledAgent.Service>; readonly toHub: boolean }
+      | undefined,
+      OrchestratorMcpFailure
+    >;
   }
 >()("t3/mcp/McpWall") {}
 
@@ -146,6 +154,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const eventSink = yield* EventSink.EventSinkV2;
+  const pullRequests = yield* PullRequests.PullRequestService;
   const ids = yield* IdAllocator.IdAllocatorV2;
 
   const shellOf = (threadId: ThreadId) =>
@@ -237,10 +246,10 @@ const make = Effect.gen(function* () {
     toolReach: Effect.Effect<Reach, OrchestratorMcpFailure>,
     params: unknown,
   ) {
-    if (scope.thread === undefined) return false;
+    if (scope.thread === undefined) return undefined;
     const callerThreadId = scope.thread.threadId;
     const settings = yield* settingsService.getSettings.pipe(Effect.mapError(unavailable));
-    if (!hasAnyWall(settings)) return false;
+    if (!hasAnyWall(settings)) return undefined;
     const hubProjectId = settings.agentWallHubProjectId;
 
     const refuse = Effect.fn("McpWall.refuse")(function* (reason: Refusal, target?: ProjectId) {
@@ -265,11 +274,34 @@ const make = Effect.gen(function* () {
         : yield* projects.getShell(caller.projectId).pipe(Effect.mapError(unavailable));
     if (caller === null || Option.isNone(project)) return yield* refuse("caller-gone");
     const own = caller.projectId;
-    if (!isProjectWalled(settings, own)) return false;
+    if (!isProjectWalled(settings, own)) return undefined;
 
-    const reach = yield* toolReach;
-    if (reach === "beyond" || reach === "unknown") return yield* refuse(reach);
+    const checkouts = yield* Effect.cached(
+      Effect.suspend(() => pullRequests.projectCheckouts(own)).pipe(Effect.option),
+    );
+    const ownsThread = (id: ThreadId) =>
+      id === callerThreadId
+        ? Effect.succeed(true)
+        : shellOf(id).pipe(
+            Effect.map(
+              (shell) => shell !== null && shell.deletedAt === null && shell.projectId === own,
+            ),
+          );
+    const agent: NonNullable<typeof WalledAgent.Service> = {
+      environmentId: scope.environmentId,
+      ownsThread,
+      projectId: own,
+      refuse: refuse("unknown"),
+      checkout: (key) =>
+        checkouts.pipe(Effect.map((find) => (Option.isSome(find) ? find.value(key) : undefined))),
+      checkThread: (id) =>
+        ownsThread(id).pipe(
+          Effect.flatMap((allowed) => (allowed ? Effect.void : refuse("unknown"))),
+        ),
+    };
     const named = namedTargets(params);
+    const reach = yield* toolReach.pipe(Effect.provideService(WalledAgent, agent));
+    if (reach === "beyond" || reach === "unknown") return yield* refuse(reach);
     const extra = typeof reach === "object" ? reach : {};
     for (const projectId of [...named.projects, ...(extra.projects ?? [])]) {
       if (projectId === own) continue;
@@ -290,7 +322,7 @@ const make = Effect.gen(function* () {
         return yield* refuse(hub ? "hub-read" : "other-project", target.projectId);
       }
     }
-    return toHub;
+    return { agent, toHub };
   });
 
   return McpWall.of({ check });

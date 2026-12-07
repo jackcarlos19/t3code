@@ -326,6 +326,12 @@ it.effect(
         ],
         resolveRepositoryIdentity: (cwd) => Effect.succeed(identities[cwd] ?? null),
       });
+      const checkout = (yield* service.projectCheckouts("p1" as ProjectId))({
+        host: "github.com",
+        repository: "acme/api",
+        number: 7,
+      });
+      assert.strictEqual(checkout?.workspaceRoot, "/ws/api");
       const result = yield* service.list({ state: "open", projectIds: ["p1" as ProjectId] });
       assert.deepStrictEqual(
         result.entries
@@ -433,8 +439,7 @@ it.effect("keeps a walled project's pull requests in its own checkouts, whoever 
     );
     assert.deepStrictEqual(calls, []);
     for (const error of refused) assert.include(error.message, "This project is walled");
-    // The wall still learns where the pull request lives, to name it in its refusal.
-    assert.strictEqual(yield* service.routedProjectId(intoB), "b");
+    assert.isUndefined((yield* service.projectCheckouts(intoB.projectId))(intoB));
 
     yield* service.detail({ ...intoB, repository: "acme/a" });
     // A project without a wall still reaches another project's repository through its checkout.
