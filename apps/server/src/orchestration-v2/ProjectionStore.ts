@@ -1,5 +1,6 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
+  OrchestrationV2WaitingCard,
   isIntermediateCheckpointBaseline,
   findProviderHandoffAtRewindBoundary,
   applyOrchestrationV2ThreadVisit,
@@ -1442,6 +1443,7 @@ type ShellThreadRow = {
   readonly pending_request_payload_json: string | null;
   readonly pending_secret_request_payload_json: string | null;
   readonly pending_link_request_payload_json: string | null;
+  readonly waiting_cards_json: string;
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
   readonly has_actionable_proposed_plan: number;
@@ -1980,6 +1982,22 @@ function buildVisibleTurnItems(input: {
   );
 }
 
+const decodeWaitingCards = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.toCodecJson(Schema.Array(OrchestrationV2WaitingCard))),
+);
+
+/** Omitted from a shell with no card, oldest first otherwise. */
+const waitingCardsField = (cards: ReadonlyArray<OrchestrationV2WaitingCard>) =>
+  cards.length === 0
+    ? {}
+    : {
+        waitingCards: cards.toSorted(
+          (left, right) =>
+            DateTime.toEpochMillis(left.createdAt) - DateTime.toEpochMillis(right.createdAt) ||
+            left.id.localeCompare(right.id),
+        ),
+      };
+
 function pendingRuntimeRequestSummary(
   request: OrchestrationV2ThreadProjection["runtimeRequests"][number] | null,
 ): OrchestrationV2PendingRuntimeRequestSummary | null {
@@ -2187,6 +2205,15 @@ export function threadShellFromProjection(
       providerSession?.lastError ?? null,
     ),
     pendingRuntimeRequest,
+    ...waitingCardsField(
+      projection.turnItems.flatMap((item) =>
+        (item.type === "feedback_request" || item.type === "handoff_request") &&
+        item.status === "waiting" &&
+        item.threadId === projection.thread.id
+          ? [{ id: item.id, kind: item.type, createdAt: item.startedAt ?? item.updatedAt }]
+          : [],
+      ),
+    ),
     pendingGuestMessageCount: pendingGuestMessageCount(projection.thread.guestShare),
     // Thread detail owns message bodies. Keeping them out of shell rows makes
     // initial hydration and streaming updates independent of transcript size.
@@ -2329,6 +2356,7 @@ type ShellThreadState = {
   readonly lastErrorCode: OrchestrationV2ThreadShell["lastErrorCode"];
   readonly usageLimitResetAt: OrchestrationV2ThreadShell["usageLimitResetAt"];
   readonly pendingRuntimeRequest: OrchestrationV2PendingRuntimeRequestSummary | null;
+  readonly waitingCards: ReadonlyArray<OrchestrationV2WaitingCard>;
   readonly latestUserMessageAt: DateTime.Utc | null;
   readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
   readonly hasActionableProposedPlan: boolean;
@@ -2510,6 +2538,7 @@ function shellFromState(input: {
     lastErrorCode: input.state.lastErrorCode,
     usageLimitResetAt: input.state.usageLimitResetAt,
     pendingRuntimeRequest: input.state.pendingRuntimeRequest,
+    ...waitingCardsField(input.state.waitingCards),
     pendingGuestMessageCount: pendingGuestMessageCount(input.state.thread.guestShare),
     latestVisibleMessage: null,
     latestUserMessageAt: input.state.latestUserMessageAt,
@@ -10580,6 +10609,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 LIMIT 1
               ) AS pending_link_request_payload_json,
               (
+                SELECT json_group_array(json_object(
+                  'id', card.turn_item_id,
+                  'kind', card.type,
+                  'createdAt',
+                    COALESCE(json_extract(card.payload_json, '$.startedAt'), card.updated_at)
+                ))
+                FROM orchestration_v2_projection_turn_items card
+                  INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+                WHERE card.thread_id = t.thread_id
+                  AND card.type IN ('feedback_request', 'handoff_request')
+                  AND card.status = 'waiting'
+              ) AS waiting_cards_json,
+              (
                 SELECT message.updated_at
                 FROM orchestration_v2_projection_messages message
                 WHERE message.thread_id = t.thread_id
@@ -11392,6 +11434,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             row.last_error,
           ),
           pendingRuntimeRequest,
+          waitingCards: yield* decodeWaitingCards(row.waiting_cards_json),
           latestUserMessageAt:
             row.latest_user_message_at === null
               ? null

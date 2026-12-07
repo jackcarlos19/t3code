@@ -73,6 +73,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  InboxIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -1918,6 +1919,28 @@ function OpenCommandPaletteDialog(props: {
             ? paletteRouteTarget.threadRef.environmentId
             : null),
       );
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:needs-you",
+    searchTerms: [
+      "needs you",
+      "inbox",
+      "waiting",
+      "approval",
+      "approvals",
+      "question",
+      "questions",
+      "input",
+      "triage",
+    ],
+    title: gt`Open needs you`,
+    icon: <InboxIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "inbox.open",
+    run: async () => {
+      await navigate({ to: "/inbox" });
     },
   });
 

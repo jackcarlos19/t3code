@@ -23054,5 +23054,177 @@
   "15cf1e5f6faf65ee": "Nenhuma voz corresponde.",
   "466fedece1f482ae": "Modelo",
   "b04d07a7e53f477b": "O modelo do OpenRouter que transcreve seu ditado.",
-  "e7099a2abf7a2773": "tts texto para fala ler em voz alta voz reprodução Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts texto para fala ler em voz alta voz reprodução Grok OpenRouter ElevenLabs",
+  "3e4c534eb5d4a4fa": "Abrir “Precisam de você”",
+  "cc61c0e08d01bcfe": "Todos",
+  "688fefe633059e3b": "Aprovações",
+  "59ae5f479852f7e9": "Itens esperando por você",
+  "7b28c66a744c3a2a": "Filtrar itens pendentes",
+  "97724c834956b39e": "Tipo de item",
+  "f8ed818a62882923": "Carregando itens esperando por você",
+  "882c5ef4374dc9a8": "Servidor desconectado.",
+  "f7d4c85fc9eead53": "Nada corresponde ao filtro.",
+  "f8de8a4d83ba3292": "Itens pendentes",
+  "29150f26a842d812": "Feedback",
+  "c595e5bd53af90bb": "Senha ou link",
+  "cd510d9826cff631": "Pergunta",
+  "67cad465f4a84762": "Item pendente selecionado",
+  "ae17f3a85992941f": "Fluxos desativados",
+  "851798a4c85015c2": "Verificando",
+  "839627296ed421c9": [
+    "Servidor desconectado (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "). Os itens pendentes deste servidor não podem ser respondidos até ele se reconectar."
+  ],
+  "321588036ebbd786": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " servidores desconectados. Os itens pendentes de servidores offline não podem ser respondidos até eles se reconectarem."
+  ],
+  "a65ad03dda72be9a": "Todos",
+  "fd9130d465678505": "Aprovações",
+  "26fd2dba1aa7dec3": "Perguntas",
+  "e613dacb15c3f52e": "Esta thread foi arquivada.",
+  "734ccb95809a47c4": "Servidor desconectado.",
+  "cf6b1ae6900f07b2": "Já respondido em outro lugar.",
+  "6a85aec23509ec0b": "Não está mais aguardando.",
+  "84eeba5c59ec7b50": "Esta conversa agora pede outra coisa.",
+  "7e2cd93808d697f2": "Verificando o que aconteceu…",
+  "6fd1d5bd31362069": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não está mais ativo, então nada aqui precisa da sua resposta."
+  ],
+  "88ca224174f6a442": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " estava esperando neste servidor. Reconecte para ver se ainda está esperando."
+  ],
+  "9faa94c347e8f1d7": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " já foi resolvido, então não é possível responder novamente aqui."
+  ],
+  "f7b33eeb03524cf3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " parou de aguardar sem resposta, então não há nada para enviar."
+  ],
+  "cfc559dbc0a0d77b": [
+    "A solicitação que você escolheu em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não é a que a conversa mostra agora. Nada foi enviado."
+  ],
+  "0b931618ebcb9f55": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " saiu da lista. Nada foi enviado."
+  ],
+  "4b0fd90100b02f9e": "Próximo item",
+  "ef942defa65dfa44": "Reconecte para ver se há itens esperando por você.",
+  "3b0c0c31f9b63cfb": "responder ou justificar",
+  "5328280f2378f34c": "abrir thread",
+  "11f3b540d6c64070": "Trilha de navegação de “Precisam de você”",
+  "1b7c524fccf06537": "Precisam de você",
+  "6b656d7b276af76c": "Comentário ao recusar",
+  "5b6b6643dcee8cc1": "Comentário opcional ao recusar (r).",
+  "d48253d92b626e7f": "Servidor desconectado. Reconecte para ver os detalhes e responder.",
+  "b6934a79ef555d80": "Carregando detalhes da aprovação…",
+  "9aafd9e6bef0194a": "Esta thread foi removida.",
+  "1801abc8c212aacc": "Esta aprovação não está mais pendente.",
+  "2db7640f9736bb97": [
+    "App: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b4ebcbd07337a9be": "O processo do provedor não está mais em execução. Abra a thread para interrompê-lo ou reiniciá-lo.",
+  "9318b16f5425631c": "Reconecte para aprovar ou recusar esta solicitação.",
+  "4821e70a4a0b9eef": "Enviando decisão…",
+  "e744ce4f19a3440b": [
+    "Não foi possível enviar: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a6671b60c60becd9": [
+    "Confirmar ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "? Pressione"
+  ],
+  "0982c1b3c4dea1bc": "Você pode ler esta solicitação, mas não respondê-la aqui.",
+  "4941c09b54d80842": "Reconecte para responder a esta solicitação.",
+  "7f84bf92a558c39f": "Carregando a solicitação…",
+  "3c6f974e1c974ded": "Resposta personalizada",
+  "558ce19a5f1458f3": "Ou digite sua própria resposta… (r)",
+  "ad248eb1bb6e1bc4": "Digite sua resposta… (r)",
+  "2dadc909deeb8e1c": "Abra a thread para concluir ou remover os anexos desta pergunta.",
+  "2ae26c31a6973940": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " anexo é enviado com uma resposta digitada."],
+        "other": [["count"], " anexos são enviados com uma resposta digitada."]
+      }
+    ]
+  ],
+  "b9366d46f8d622e4": "Senha ou link",
+  "6cb24609520cffac": "Pergunta",
+  "a7ca19c8360f35e2": "Servidor desconectado. Reconecte para ver esta pergunta e respondê-la.",
+  "818b1257b38c0444": "Esta thread espera uma senha ou um link de acesso que só você pode fornecer. Abra a thread para informar.",
+  "7bc8fc1311cdcf5a": "Carregando pergunta…",
+  "802dfa47af0c8ed1": "Esta pergunta não está mais esperando resposta.",
+  "144f2f35570000e1": "O processo do provedor não está mais em execução. Abra a thread para continuar a conversa.",
+  "2d1108a971e2dcef": "Reconecte para responder esta pergunta.",
+  "45fd97cf722895e7": "Enviando resposta…",
+  "5f1a4bda3909fd16": [
+    "Não foi possível enviar a resposta: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "9bd963f2cf3f6bf8": "Alterne as opções com números ou cliques e pressione Enter.",
+  "b6ac7dfa3d96ba84": [
+    "Digite uma resposta e pressione ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "300e9670d16701f5": "Enviar resposta",
+  "cb83e14ad717d5f0": "Próxima pergunta",
+  "cc1a4638306a2fe8": "Reconecte para responder esta pergunta do fluxo de trabalho.",
+  "d61854e4365dd06a": "Os fluxos de trabalho estão desativados neste servidor. Ative-os para responder.",
+  "afdeac6d40e2bd89": "Aguardando a lista mais recente do servidor antes que você possa responder.",
+  "55bfe8c12c88d994": "Aprovação MCP",
+  "5ae2b3ee66548b5c": "Aprovação de permissão",
+  "655d25b52bc24410": "Precisam de você: Alternar",
+  "67f2e6c337db2c36": ["Precisam de você (", ["shortcut"], ")"],
+  "4b4347a583a51a97": "Precisam de você"
 }

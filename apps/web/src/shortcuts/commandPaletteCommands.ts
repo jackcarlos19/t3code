@@ -8,6 +8,7 @@ import {
 } from "../commandPaletteStore";
 import { overlayModeForCommand } from "../components/CommandPalette.logic";
 import { APPEARANCE_OPTIONS, notifyThemeSaveFailure } from "../components/CommandPaletteThemeItems";
+import { getMainAppHref } from "../components/sidebar/mainAppLocation";
 import { toggleThemeEditorForTheme } from "../components/settings/themeEditorStore";
 import { toastManager } from "../components/ui/toast";
 import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
@@ -108,6 +109,16 @@ export function installCommandPaletteCommands(
         if (event.repeat) return;
         const { theme, themeHalves, resolvedTheme } = getThemeSnapshot();
         toggleThemeEditorForTheme({ theme, themeHalves, initialAppearance: resolvedTheme });
+      },
+      "inbox.open": (event) => {
+        consume(event);
+        if (event.repeat) return;
+        dispatchCommandPalette({ _tag: "SetOpen", open: false });
+        if (router.state.location.pathname === "/inbox") {
+          void router.navigate({ href: getMainAppHref() });
+        } else {
+          void router.navigate({ to: "/inbox" });
+        }
       },
       "usage.open": (event) => {
         consume(event);

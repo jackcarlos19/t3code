@@ -22752,5 +22752,178 @@
   "15cf1e5f6faf65ee": "No voice matches.",
   "466fedece1f482ae": "Model",
   "b04d07a7e53f477b": "The OpenRouter model that transcribes your dictation.",
-  "e7099a2abf7a2773": "tts text to speech speak read aloud Grok OpenRouter ElevenLabs voice playback"
+  "e7099a2abf7a2773": "tts text to speech speak read aloud Grok OpenRouter ElevenLabs voice playback",
+  "3e4c534eb5d4a4fa": "Open needs you",
+  "cc61c0e08d01bcfe": "All",
+  "688fefe633059e3b": "Approvals",
+  "59ae5f479852f7e9": "Items waiting on you",
+  "7b28c66a744c3a2a": "Filter waiting items",
+  "97724c834956b39e": "Item type",
+  "f8ed818a62882923": "Loading items waiting on you",
+  "882c5ef4374dc9a8": "Server disconnected.",
+  "f7d4c85fc9eead53": "Nothing matches the filter.",
+  "f8de8a4d83ba3292": "Waiting items",
+  "29150f26a842d812": "Feedback",
+  "c595e5bd53af90bb": "Password or link",
+  "cd510d9826cff631": "Question",
+  "67cad465f4a84762": "Selected waiting item",
+  "ae17f3a85992941f": "Workflows off",
+  "851798a4c85015c2": "Checking",
+  "839627296ed421c9": [
+    "Server disconnected (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "). Waiting items from this server cannot be answered until it reconnects."
+  ],
+  "321588036ebbd786": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " servers disconnected. Waiting items from offline servers cannot be answered until they reconnect."
+  ],
+  "a65ad03dda72be9a": "All",
+  "fd9130d465678505": "Approvals",
+  "26fd2dba1aa7dec3": "Questions",
+  "e613dacb15c3f52e": "This thread was archived.",
+  "734ccb95809a47c4": "Server disconnected.",
+  "cf6b1ae6900f07b2": "Already answered elsewhere.",
+  "6a85aec23509ec0b": "No longer waiting.",
+  "84eeba5c59ec7b50": "This thread asks for something else now.",
+  "7e2cd93808d697f2": "Checking what happened…",
+  "6fd1d5bd31362069": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is no longer active, so nothing here needs your response."
+  ],
+  "88ca224174f6a442": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " was waiting on this server. Reconnect to see whether it still waits."
+  ],
+  "9faa94c347e8f1d7": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " was already resolved, so nothing here can answer it again."
+  ],
+  "f7b33eeb03524cf3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " stopped waiting without an answer, so there is nothing to send."
+  ],
+  "cfc559dbc0a0d77b": [
+    "The request you picked in ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is not the one the thread shows now. Nothing was sent."
+  ],
+  "0b931618ebcb9f55": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " left the list. Nothing was sent."
+  ],
+  "4b0fd90100b02f9e": "Next item",
+  "ef942defa65dfa44": "Reconnect to check for items waiting on you.",
+  "3b0c0c31f9b63cfb": "reply or reason",
+  "5328280f2378f34c": "open thread",
+  "11f3b540d6c64070": "Needs you breadcrumb",
+  "1b7c524fccf06537": "Needs you",
+  "6b656d7b276af76c": "Feedback when declining",
+  "5b6b6643dcee8cc1": "Optional feedback when declining (r).",
+  "d48253d92b626e7f": "Server disconnected. Reconnect to view details and respond.",
+  "b6934a79ef555d80": "Loading approval details…",
+  "9aafd9e6bef0194a": "This thread was removed.",
+  "1801abc8c212aacc": "This approval is no longer pending.",
+  "2db7640f9736bb97": [
+    "App: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b4ebcbd07337a9be": "The provider process is no longer running. Open the thread to interrupt or restart it.",
+  "9318b16f5425631c": "Reconnect to approve or decline this request.",
+  "4821e70a4a0b9eef": "Sending decision…",
+  "e744ce4f19a3440b": [
+    "Could not submit: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a6671b60c60becd9": [
+    "Confirm ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "? Press"
+  ],
+  "0982c1b3c4dea1bc": "You can read this request but not respond to it here.",
+  "4941c09b54d80842": "Reconnect to answer this request.",
+  "7f84bf92a558c39f": "Loading the request…",
+  "3c6f974e1c974ded": "Custom answer",
+  "558ce19a5f1458f3": "Or type your own answer… (r)",
+  "ad248eb1bb6e1bc4": "Type your answer… (r)",
+  "2dadc909deeb8e1c": "Open the thread to finish or remove this question's attachments.",
+  "2ae26c31a6973940": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " attachment goes with a typed answer."],
+        "other": [["count"], " attachments go with a typed answer."]
+      }
+    ]
+  ],
+  "b9366d46f8d622e4": "Password or link",
+  "6cb24609520cffac": "Question",
+  "a7ca19c8360f35e2": "Server disconnected. Reconnect to view this question and answer it.",
+  "818b1257b38c0444": "This thread waits for a password or a sign-in link that only you can give. Open the thread to provide it.",
+  "7bc8fc1311cdcf5a": "Loading question…",
+  "802dfa47af0c8ed1": "This question is no longer waiting for an answer.",
+  "144f2f35570000e1": "The provider process is no longer running. Open the thread to continue the conversation.",
+  "2d1108a971e2dcef": "Reconnect to answer this question.",
+  "45fd97cf722895e7": "Sending answer…",
+  "5f1a4bda3909fd16": [
+    "Could not send answer: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "9bd963f2cf3f6bf8": "Toggle choices with numbers or clicks, then press Enter.",
+  "b6ac7dfa3d96ba84": [
+    "Type an answer and press",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "300e9670d16701f5": "Submit answer",
+  "cb83e14ad717d5f0": "Next question",
+  "cc1a4638306a2fe8": "Reconnect to answer this workflow question.",
+  "d61854e4365dd06a": "Workflows are turned off on this server. Turn them on to answer.",
+  "afdeac6d40e2bd89": "Waiting for the server's latest list before you can answer.",
+  "55bfe8c12c88d994": "MCP approval",
+  "5ae2b3ee66548b5c": "Permission approval",
+  "655d25b52bc24410": "Needs You: Toggle",
+  "67f2e6c337db2c36": ["Needs you (", ["shortcut"], ")"],
+  "4b4347a583a51a97": "Needs you"
 }

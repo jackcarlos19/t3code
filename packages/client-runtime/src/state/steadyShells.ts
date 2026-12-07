@@ -154,7 +154,9 @@ interface ShellView {
 function asksUser(shown: ThreadShell | undefined, live: ThreadShell): boolean {
   return (
     live.pendingRuntimeRequest !== null ||
-    (shown !== undefined && shown.pendingRuntimeRequest !== null)
+    live.waitingCards !== undefined ||
+    (shown !== undefined &&
+      (shown.pendingRuntimeRequest !== null || shown.waitingCards !== undefined))
   );
 }
 

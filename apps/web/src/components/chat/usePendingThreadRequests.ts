@@ -19,8 +19,9 @@ import {
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
+  type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { useRef, useState, type RefObject, type SetStateAction } from "react";
+import { useState, type RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
   type ComposerThreadDraftState,
@@ -222,7 +223,7 @@ export function usePendingUserInputDraft(scope: PendingUserInputDraftScope) {
 }
 
 // Request callbacks read drafts when called, so the chat view never subscribes to them.
-function readPendingUserInputDraft(scope: PendingUserInputDraftScope) {
+export function readPendingUserInputDraft(scope: PendingUserInputDraftScope) {
   const { requestKey, questionKeys: keys } = pendingUserInputDraftKeys(scope);
   const questionComposerDrafts = selectQuestionComposerDrafts(keys)(
     useComposerDraftStore.getState(),
@@ -241,39 +242,298 @@ function readPendingUserInputDraft(scope: PendingUserInputDraftScope) {
   );
 }
 
-function makePendingCustomAnswerSetter(input: {
-  readonly activePendingUserInput: PendingUserInput | null;
-  readonly activePendingRequestKey: string;
-  readonly writePrompt: (prompt: string) => void;
-  readonly withdrawRestoredAnswer: (questionId: string, value: string) => void;
-  readonly setPendingUserInputAnswersByRequestId: (
-    update: SetStateAction<Record<string, Record<string, PendingUserInputDraftAnswer>>>,
-  ) => void;
-}) {
-  return (questionId: string, value: string) => {
-    const { activePendingUserInput, activePendingRequestKey } = input;
-    if (!activePendingUserInput) {
+// Shared by the thread view and the Needs you list, so a request cannot be answered twice.
+const userInputResponsesInFlight = new Set<string>();
+// In the order the text went into the thread draft, which is how a copy is found again.
+let displacedAnswers: ReadonlyArray<{
+  readonly draft: string;
+  readonly key: string;
+  readonly text: string;
+  readonly attachmentIds: ReadonlyArray<string>;
+}> = [];
+
+interface PendingUserInputTarget {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly pendingInput: PendingUserInput;
+  readonly composerDraftTarget: ScopedThreadRef | DraftId;
+}
+
+type SetComposerDraftPrompt = (target: ScopedThreadRef | DraftId, prompt: string) => void;
+
+const draftTargetKey = (target: ScopedThreadRef | DraftId) =>
+  typeof target === "string" ? target : `${target.environmentId}:${target.threadId}`;
+
+/**
+ * Sends the answers with each question's attachments and context chips. Resolves to undefined
+ * when nothing was sent: a send is already in flight, or the attachments are not ready.
+ */
+export async function submitPendingUserInput<Result extends AtomCommandResult<unknown, unknown>>(
+  input: PendingUserInputTarget & {
+    readonly answers: Record<string, unknown>;
+    readonly respond: (command: {
+      environmentId: EnvironmentId;
+      input: {
+        threadId: ThreadId;
+        requestId: RuntimeRequestId;
+        answers: Record<string, unknown>;
+        attachmentsByQuestionId?: UserInputAttachments;
+      };
+    }) => Promise<Result>;
+    readonly onError: (message: string) => void;
+    readonly onSending: (sending: boolean) => void;
+  },
+): Promise<Result | undefined> {
+  const { environmentId, threadId, pendingInput, composerDraftTarget, answers, onError } = input;
+  const { requestId } = pendingInput;
+  const responseKey = JSON.stringify([environmentId, threadId, requestId]);
+  if (userInputResponsesInFlight.has(responseKey)) return;
+  userInputResponsesInFlight.add(responseKey);
+  const answerDraftKey = userInputDraftKey(environmentId, threadId, requestId);
+  const answerDraftBeforePreparation = usePendingUserInputAnswers.getState()[answerDraftKey];
+  input.onSending(true);
+  const prepareAndRespond = async () => {
+    const attachmentsByQuestionId = new Map<string, UserInputAttachments[string]>();
+    const providerAnswers = { ...answers };
+    const threadDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+    const questionDrafts = pendingInput.questions.map((question) => {
+      const target = questionAttachmentDraftId(environmentId, threadId, requestId, question.id);
+      const draft = useComposerDraftStore.getState().getComposerDraft(target);
+      return { question, target, draft };
+    });
+    for (const { question, target, draft } of questionDrafts) {
+      if ((useQuestionAttachmentPreparation.getState().counts[target] ?? 0) > 0) return;
+      // A skipped optional question has no entry and must not gain an undefined one.
+      if (Object.hasOwn(answers, question.id)) {
+        providerAnswers[question.id] = projectPendingUserInputAnswer(
+          answers[question.id],
+          answerContextRecords(draft, threadDraft),
+        );
+      }
+      const attachments = draft ? [...draft.images, ...draft.files] : [];
+      if (attachments.length === 0) continue;
+      await refreshExpiredAttachmentUploads({
+        environmentId,
+        images: attachments,
+        draftTarget: target,
+      });
+      if (
+        composerDraftContentChanged(
+          draft,
+          useComposerDraftStore.getState().getComposerDraft(target),
+        )
+      ) {
+        onError(m(msg("Answer changed while preparing attachments. Review it and send again.")));
+        return;
+      }
+      const uploaded = getUploadedAttachments({ environmentId, images: attachments });
+      if (!uploaded) {
+        onError(m(msg("Wait for attachments to finish uploading, or remove failed uploads.")));
+        return;
+      }
+      attachmentsByQuestionId.set(question.id, uploaded as UserInputAttachments[string]);
+    }
+    if (
+      usePendingUserInputAnswers.getState()[answerDraftKey] !== answerDraftBeforePreparation ||
+      questionDrafts.some(
+        ({ target, draft }) =>
+          (useQuestionAttachmentPreparation.getState().counts[target] ?? 0) > 0 ||
+          composerDraftContentChanged(
+            draft,
+            useComposerDraftStore.getState().getComposerDraft(target),
+          ),
+      )
+    ) {
+      onError(m(msg("Answer changed while preparing attachments. Review it and send again.")));
       return;
     }
-    const question = activePendingUserInput.questions.find((entry) => entry.id === questionId);
-    if (!question || question.allowCustomAnswer === false) {
-      return;
+    const result = await input.respond({
+      environmentId,
+      input: {
+        threadId,
+        requestId,
+        answers: providerAnswers,
+        ...(attachmentsByQuestionId.size > 0
+          ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }
+          : {}),
+      },
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      onError(thrownErrorMessage(error, m) ?? m(msg("Failed to submit user input.")));
     }
-    input.writePrompt(value);
-    input.withdrawRestoredAnswer(questionId, value);
-    input.setPendingUserInputAnswersByRequestId((existing) => ({
+    return result;
+  };
+  return prepareAndRespond().finally(() => {
+    userInputResponsesInFlight.delete(responseKey);
+    input.onSending(false);
+  });
+}
+
+/**
+ * Takes an option for one question. False when it could not be taken, because the question's
+ * attachments have nowhere to go.
+ */
+export function selectPendingUserInputOption(
+  input: PendingUserInputTarget & {
+    readonly questionId: string;
+    readonly optionValue: string;
+    readonly setComposerDraftPrompt: SetComposerDraftPrompt;
+    /** The thread a toast belongs to, or null to show it wherever the person is. */
+    readonly toastThreadRef: ScopedThreadRef | null;
+  },
+): boolean {
+  const { environmentId, threadId, pendingInput, composerDraftTarget, questionId } = input;
+  const requestKey = userInputDraftKey(environmentId, threadId, pendingInput.requestId);
+  // The option replaces the custom answer. Anything typed there is the user's text, so it
+  // goes back to the thread draft instead of vanishing, with what was attached to it.
+  const displacedAnswer = seedUserInputDraftAnswers(
+    pendingInput.questions,
+    usePendingUserInputAnswers.getState()[requestKey] ?? EMPTY_PENDING_USER_INPUT_ANSWERS,
+  )[questionId]?.customAnswer;
+  const currentPrompt =
+    useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
+  const nextPrompt = carryDisplacedCustomAnswerIntoPrompt(currentPrompt, displacedAnswer);
+  const questionTarget = questionAttachmentDraftId(
+    environmentId,
+    threadId,
+    pendingInput.requestId,
+    questionId,
+  );
+  // The answer can be attachments alone, so they leave the question with or without text.
+  // Without room for them the option is not taken: they would be sent with it.
+  const attachmentIds = setQuestionAttachmentsAside(questionTarget, composerDraftTarget, {
+    environmentId,
+    threadId,
+  });
+  if (attachmentIds === null) {
+    toastManager.add({
+      type: "error",
+      title: m(msg("The attachment limit has been reached.")),
+      data: { threadRef: input.toastThreadRef },
+    });
+    return false;
+  }
+  if (nextPrompt !== currentPrompt) {
+    input.setComposerDraftPrompt(composerDraftTarget, nextPrompt);
+    displacedAnswers = [
+      ...displacedAnswers,
+      {
+        draft: draftTargetKey(composerDraftTarget),
+        key: `${requestKey}:${questionId}`,
+        text: displacedAnswer ?? "",
+        attachmentIds,
+      },
+    ];
+    toastManager.add({
+      type: "info",
+      title: m(msg("Your typed text was set aside")),
+      description: m(msg("It will be back in the composer once the question is answered.")),
+      data: { threadRef: input.toastThreadRef },
+    });
+    const store = useComposerDraftStore.getState();
+    store.addThreadContexts(
+      composerDraftTarget,
+      threadContextsReferencedByAnswer(
+        displacedAnswer ?? "",
+        store.getComposerDraft(questionTarget)?.threadContexts ?? [],
+      ),
+      { appendReference: false },
+    );
+  }
+  usePendingUserInputAnswers.setState((existing) => {
+    const question = pendingInput.questions.find((entry) => entry.id === questionId);
+    if (!question) {
+      return existing;
+    }
+
+    return {
       ...existing,
-      [activePendingRequestKey]: {
-        ...existing[activePendingRequestKey],
-        [questionId]: setPendingUserInputCustomAnswer(
+      [requestKey]: {
+        ...existing[requestKey],
+        [questionId]: togglePendingUserInputOptionSelection(
           question,
-          existing[activePendingRequestKey]?.[questionId],
-          value,
+          existing[requestKey]?.[questionId],
+          input.optionValue,
         ),
       },
-    }));
-    // Resetting selection before rendering can re-enter Lexical with stale skill-token offsets.
-  };
+    };
+  });
+  return true;
+}
+
+// Undo can put set-aside text back into the answer; left in the draft too, it is sent twice.
+function withdrawRestoredAnswer(
+  input: PendingUserInputTarget & {
+    readonly questionId: string;
+    readonly value: string;
+    readonly setComposerDraftPrompt: SetComposerDraftPrompt;
+  },
+) {
+  const { environmentId, threadId, pendingInput, composerDraftTarget, questionId } = input;
+  const requestKey = userInputDraftKey(environmentId, threadId, pendingInput.requestId);
+  const draftKey = draftTargetKey(composerDraftTarget);
+  const key = `${requestKey}:${questionId}`;
+  const entries = displacedAnswers;
+  const index = entries.findLastIndex(
+    (entry) =>
+      entry.draft === draftKey && entry.key === key && entry.text.trim() === input.value.trim(),
+  );
+  const displaced = entries[index];
+  if (displaced === undefined) return;
+  const later = entries
+    .slice(index + 1)
+    .filter((entry) => entry.draft === displaced.draft)
+    .map((entry) => entry.text);
+  displacedAnswers = entries.filter((entry) => entry !== displaced);
+  const currentPrompt =
+    useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
+  const nextPrompt = withdrawDisplacedCustomAnswerFromPrompt(currentPrompt, displaced.text, later);
+  if (nextPrompt !== currentPrompt) input.setComposerDraftPrompt(composerDraftTarget, nextPrompt);
+  if (displaced.attachmentIds.length > 0) {
+    const questionTarget = questionAttachmentDraftId(
+      environmentId,
+      threadId,
+      pendingInput.requestId,
+      questionId,
+    );
+    const ids = new Set(displaced.attachmentIds);
+    const moved = moveDraftAttachments(composerDraftTarget, questionTarget, ids);
+    for (const id of moved) ids.delete(id);
+    // Images set aside while preparing finish, or are still preparing, in the thread draft.
+    if (ids.size > 0) {
+      const thread = { environmentId, threadId };
+      for (const id of moveDraftAttachments(thread, questionTarget, ids)) ids.delete(id);
+      const preparing = returnPreparingComposerImagesFromThread(thread, questionTarget, ids);
+      changeQuestionAttachmentPreparation(questionTarget, preparing.length);
+    }
+  }
+}
+
+/** Stores what was typed as one question's own answer. */
+export function writePendingUserInputCustomAnswer(
+  input: PendingUserInputTarget & {
+    readonly questionId: string;
+    readonly value: string;
+    readonly setComposerDraftPrompt: SetComposerDraftPrompt;
+  },
+) {
+  const { environmentId, threadId, pendingInput, questionId, value } = input;
+  const question = pendingInput.questions.find((entry) => entry.id === questionId);
+  if (!question || question.allowCustomAnswer === false) return;
+  const requestKey = userInputDraftKey(environmentId, threadId, pendingInput.requestId);
+  withdrawRestoredAnswer(input);
+  usePendingUserInputAnswers.setState((existing) => ({
+    ...existing,
+    [requestKey]: {
+      ...existing[requestKey],
+      [questionId]: setPendingUserInputCustomAnswer(
+        question,
+        existing[requestKey]?.[questionId],
+        value,
+      ),
+    },
+  }));
 }
 
 export function usePendingThreadRequests(input: {
@@ -307,26 +567,10 @@ export function usePendingThreadRequests(input: {
   const dismissThreadUserInput = useAtomCommand(threadEnvironment.dismissUserInput, {
     reportFailure: false,
   });
-  const userInputResponsesInFlight = useRef(new Set<string>());
-  // In the order the text went into the thread draft, which is how a copy is found again.
-  const displacedAnswers = useRef<
-    Array<{
-      readonly draft: string;
-      readonly key: string;
-      readonly text: string;
-      readonly attachmentIds: ReadonlyArray<string>;
-    }>
-  >([]);
-  // This hook outlives a thread switch, and each thread has its own draft.
-  const displacedDraftKey =
-    typeof composerDraftTarget === "string"
-      ? composerDraftTarget
-      : `${composerDraftTarget.environmentId}:${composerDraftTarget.threadId}`;
   const [respondingRequestIds, setRespondingRequestIds] = useState<RuntimeRequestId[]>([]);
   const [respondingUserInputRequestIds, setRespondingUserInputRequestIds] = useState<
     RuntimeRequestId[]
   >([]);
-  const setPendingUserInputAnswersByRequestId = usePendingUserInputAnswers.setState;
   const setPendingUserInputQuestionIndexByRequestId = usePendingUserInputQuestionIndex.setState;
   const pendingRequests =
     serverProjection !== null && serverProjection.thread.id === activeThreadId
@@ -405,106 +649,22 @@ export function usePendingThreadRequests(input: {
       return;
     const pendingInput = pendingUserInputs.find((input) => input.requestId === requestId);
     if (!pendingInput || pendingInput.responseCapability === "not_resumable") return;
-    const responseKey = JSON.stringify([environmentId, activeThreadId, requestId]);
-    if (userInputResponsesInFlight.current.has(responseKey)) return;
-    userInputResponsesInFlight.current.add(responseKey);
-    const answerDraftKey = userInputDraftKey(environmentId, activeThreadId, requestId);
-    const answerDraftBeforePreparation = usePendingUserInputAnswers.getState()[answerDraftKey];
-    setRespondingUserInputRequestIds((existing) =>
-      existing.includes(requestId) ? existing : [...existing, requestId],
-    );
-    const prepareAndRespond = async () => {
-      const attachmentsByQuestionId = new Map<string, UserInputAttachments[string]>();
-      const providerAnswers = { ...answers };
-      const threadDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
-      const questionDrafts = pendingInput.questions.map((question) => {
-        const target = questionAttachmentDraftId(
-          environmentId,
-          activeThreadId,
-          requestId,
-          question.id,
-        );
-        const draft = useComposerDraftStore.getState().getComposerDraft(target);
-        return { question, target, draft };
-      });
-      for (const { question, target, draft } of questionDrafts) {
-        if ((useQuestionAttachmentPreparation.getState().counts[target] ?? 0) > 0) return;
-        // A skipped optional question has no entry and must not gain an undefined one.
-        if (Object.hasOwn(answers, question.id)) {
-          providerAnswers[question.id] = projectPendingUserInputAnswer(
-            answers[question.id],
-            answerContextRecords(draft, threadDraft),
-          );
-        }
-        const attachments = draft ? [...draft.images, ...draft.files] : [];
-        if (attachments.length === 0) continue;
-        await refreshExpiredAttachmentUploads({
-          environmentId,
-          images: attachments,
-          draftTarget: target,
-        });
-        if (
-          composerDraftContentChanged(
-            draft,
-            useComposerDraftStore.getState().getComposerDraft(target),
-          )
-        ) {
-          setThreadError(
-            activeThreadId,
-            m(msg("Answer changed while preparing attachments. Review it and send again.")),
-          );
-          return;
-        }
-        const uploaded = getUploadedAttachments({ environmentId, images: attachments });
-        if (!uploaded) {
-          setThreadError(
-            activeThreadId,
-            m(msg("Wait for attachments to finish uploading, or remove failed uploads.")),
-          );
-          return;
-        }
-        attachmentsByQuestionId.set(question.id, uploaded as UserInputAttachments[string]);
-      }
-      if (
-        usePendingUserInputAnswers.getState()[answerDraftKey] !== answerDraftBeforePreparation ||
-        questionDrafts.some(
-          ({ target, draft }) =>
-            (useQuestionAttachmentPreparation.getState().counts[target] ?? 0) > 0 ||
-            composerDraftContentChanged(
-              draft,
-              useComposerDraftStore.getState().getComposerDraft(target),
-            ),
-        )
-      ) {
-        setThreadError(
-          activeThreadId,
-          m(msg("Answer changed while preparing attachments. Review it and send again.")),
-        );
-        return;
-      }
-      const result = await respondToThreadUserInput({
-        environmentId,
-        input: {
-          threadId: activeThreadId,
-          requestId,
-          answers: providerAnswers,
-          ...(attachmentsByQuestionId.size > 0
-            ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }
-            : {}),
-        },
-      });
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-        const error = squashAtomCommandFailure(result);
-        setThreadError(
-          activeThreadId,
-          thrownErrorMessage(error, m) ?? m(msg("Failed to submit user input.")),
-        );
-      }
-      return result;
-    };
-    return prepareAndRespond().finally(() => {
-      userInputResponsesInFlight.current.delete(responseKey);
-      setRespondingUserInputRequestIds((existing) => existing.filter((id) => id !== requestId));
+    return submitPendingUserInput({
+      environmentId,
+      threadId: activeThreadId,
+      pendingInput,
+      composerDraftTarget,
+      answers,
+      respond: respondToThreadUserInput,
+      onError: (message) => setThreadError(activeThreadId, message),
+      onSending: (sending) =>
+        setRespondingUserInputRequestIds((existing) =>
+          sending
+            ? existing.includes(requestId)
+              ? existing
+              : [...existing, requestId]
+            : existing.filter((id) => id !== requestId),
+        ),
     });
   };
 
@@ -541,85 +701,20 @@ export function usePendingThreadRequests(input: {
   };
 
   const onSelectActivePendingUserInputOption = (questionId: string, optionValue: string) => {
-    if (!activePendingUserInput) {
+    if (!activePendingUserInput || !activeThreadId) {
       return false;
     }
-    // The option replaces the custom answer. Anything typed there is the user's text, so it
-    // goes back to the thread draft instead of vanishing, with what was attached to it.
-    const displacedAnswer =
-      readPendingUserInputDraft(draftScope).activePendingDraftAnswers[questionId]?.customAnswer;
-    const currentPrompt =
-      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
-    const nextPrompt = carryDisplacedCustomAnswerIntoPrompt(currentPrompt, displacedAnswer);
-    const questionTarget = activeThreadId
-      ? questionAttachmentDraftId(
-          environmentId,
-          activeThreadId,
-          activePendingUserInput.requestId,
-          questionId,
-        )
-      : null;
-    // The answer can be attachments alone, so they leave the question with or without text.
-    // Without room for them the option is not taken: they would be sent with it.
-    const attachmentIds =
-      activeThreadId && questionTarget
-        ? setQuestionAttachmentsAside(questionTarget, composerDraftTarget, {
-            environmentId,
-            threadId: activeThreadId,
-          })
-        : [];
-    if (attachmentIds === null) {
-      toastManager.add({
-        type: "error",
-        title: m(msg("The attachment limit has been reached.")),
-        data: { threadRef: activeThreadId ? { environmentId, threadId: activeThreadId } : null },
-      });
-      return false;
-    }
-    if (nextPrompt !== currentPrompt) {
-      setComposerDraftPrompt(composerDraftTarget, nextPrompt);
-      displacedAnswers.current.push({
-        draft: displacedDraftKey,
-        key: `${activePendingRequestKey}:${questionId}`,
-        text: displacedAnswer ?? "",
-        attachmentIds,
-      });
-      toastManager.add({
-        type: "info",
-        title: m(msg("Your typed text was set aside")),
-        description: m(msg("It will be back in the composer once the question is answered.")),
-        data: { threadRef: activeThreadId ? { environmentId, threadId: activeThreadId } : null },
-      });
-      if (questionTarget) {
-        const store = useComposerDraftStore.getState();
-        store.addThreadContexts(
-          composerDraftTarget,
-          threadContextsReferencedByAnswer(
-            displacedAnswer ?? "",
-            store.getComposerDraft(questionTarget)?.threadContexts ?? [],
-          ),
-          { appendReference: false },
-        );
-      }
-    }
-    setPendingUserInputAnswersByRequestId((existing) => {
-      const question = activePendingUserInput.questions.find((entry) => entry.id === questionId);
-      if (!question) {
-        return existing;
-      }
-
-      return {
-        ...existing,
-        [activePendingRequestKey]: {
-          ...existing[activePendingRequestKey],
-          [questionId]: togglePendingUserInputOptionSelection(
-            question,
-            existing[activePendingRequestKey]?.[questionId],
-            optionValue,
-          ),
-        },
-      };
+    const taken = selectPendingUserInputOption({
+      environmentId,
+      threadId: activeThreadId,
+      pendingInput: activePendingUserInput,
+      composerDraftTarget,
+      questionId,
+      optionValue,
+      setComposerDraftPrompt,
+      toastThreadRef: { environmentId, threadId: activeThreadId },
     });
+    if (!taken) return false;
     promptRef.current = "";
     composerRef.current?.resetCursorState({ cursor: 0 });
     return true;
@@ -628,60 +723,22 @@ export function usePendingThreadRequests(input: {
     onSelectActivePendingUserInputOption,
   );
 
-  const writePrompt = useStableCallback((prompt: string) => {
-    promptRef.current = prompt;
-  });
-  // Undo can put set-aside text back into the answer; left in the draft too, it is sent twice.
-  const withdrawRestoredAnswer = useStableCallback((questionId: string, value: string) => {
-    const key = `${activePendingRequestKey}:${questionId}`;
-    const entries = displacedAnswers.current;
-    const index = entries.findLastIndex(
-      (entry) =>
-        entry.draft === displacedDraftKey &&
-        entry.key === key &&
-        entry.text.trim() === value.trim(),
-    );
-    const displaced = entries[index];
-    if (displaced === undefined) return;
-    const later = entries
-      .slice(index + 1)
-      .filter((entry) => entry.draft === displaced.draft)
-      .map((entry) => entry.text);
-    displacedAnswers.current = entries.filter((entry) => entry !== displaced);
-    const currentPrompt =
-      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
-    const nextPrompt = withdrawDisplacedCustomAnswerFromPrompt(
-      currentPrompt,
-      displaced.text,
-      later,
-    );
-    if (nextPrompt !== currentPrompt) setComposerDraftPrompt(composerDraftTarget, nextPrompt);
-    if (activeThreadId && activePendingUserInput && displaced.attachmentIds.length > 0) {
-      const questionTarget = questionAttachmentDraftId(
-        environmentId,
-        activeThreadId,
-        activePendingUserInput.requestId,
-        questionId,
-      );
-      const ids = new Set(displaced.attachmentIds);
-      const moved = moveDraftAttachments(composerDraftTarget, questionTarget, ids);
-      for (const id of moved) ids.delete(id);
-      // Images set aside while preparing finish, or are still preparing, in the thread draft.
-      if (ids.size > 0) {
-        const thread = { environmentId, threadId: activeThreadId };
-        for (const id of moveDraftAttachments(thread, questionTarget, ids)) ids.delete(id);
-        const preparing = returnPreparingComposerImagesFromThread(thread, questionTarget, ids);
-        changeQuestionAttachmentPreparation(questionTarget, preparing.length);
-      }
-    }
-  });
-  const onChangeActivePendingUserInputCustomAnswer = makePendingCustomAnswerSetter({
-    activePendingUserInput,
-    activePendingRequestKey,
-    writePrompt,
-    withdrawRestoredAnswer,
-    setPendingUserInputAnswersByRequestId,
-  });
+  const onChangeActivePendingUserInputCustomAnswer = (questionId: string, value: string) => {
+    if (!activePendingUserInput || !activeThreadId) return;
+    const question = activePendingUserInput.questions.find((entry) => entry.id === questionId);
+    if (!question || question.allowCustomAnswer === false) return;
+    promptRef.current = value;
+    // Resetting selection before rendering can re-enter Lexical with stale skill-token offsets.
+    writePendingUserInputCustomAnswer({
+      environmentId,
+      threadId: activeThreadId,
+      pendingInput: activePendingUserInput,
+      composerDraftTarget,
+      questionId,
+      value,
+      setComposerDraftPrompt,
+    });
+  };
 
   const onAdvanceActivePendingUserInput = () => {
     if (!activePendingUserInput || activePendingUserInput.responseCapability === "not_resumable") {

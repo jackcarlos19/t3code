@@ -24679,5 +24679,180 @@
   "15cf1e5f6faf65ee": "Żaden głos nie pasuje.",
   "466fedece1f482ae": "Model",
   "b04d07a7e53f477b": "Model OpenRouter, który transkrybuje Twoje dyktowanie.",
-  "e7099a2abf7a2773": "tts text to speech synteza mowy czytanie na głos czytaj mów głos odtwarzanie Grok OpenRouter ElevenLabs"
+  "e7099a2abf7a2773": "tts text to speech synteza mowy czytanie na głos czytaj mów głos odtwarzanie Grok OpenRouter ElevenLabs",
+  "3e4c534eb5d4a4fa": "Otwórz „Potrzebuje Ciebie”",
+  "cc61c0e08d01bcfe": "Wszystkie",
+  "688fefe633059e3b": "Zatwierdzenia",
+  "59ae5f479852f7e9": "Pozycje czekające na Ciebie",
+  "7b28c66a744c3a2a": "Filtruj oczekujące pozycje",
+  "97724c834956b39e": "Typ pozycji",
+  "f8ed818a62882923": "Wczytywanie pozycji czekających na Ciebie",
+  "882c5ef4374dc9a8": "Serwer rozłączony.",
+  "f7d4c85fc9eead53": "Nic nie pasuje do filtra.",
+  "f8de8a4d83ba3292": "Oczekujące pozycje",
+  "29150f26a842d812": "Opinia",
+  "c595e5bd53af90bb": "Hasło lub link",
+  "cd510d9826cff631": "Pytanie",
+  "67cad465f4a84762": "Wybrana oczekująca pozycja",
+  "ae17f3a85992941f": "Przepływy wyłączone",
+  "851798a4c85015c2": "Sprawdzanie",
+  "839627296ed421c9": [
+    "Serwer rozłączony (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "). Na oczekujące pozycje z tego serwera nie można odpowiedzieć, dopóki nie połączy się ponownie."
+  ],
+  "321588036ebbd786": [
+    "Rozłączone serwery: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Na oczekujące pozycje z serwerów offline nie można odpowiedzieć, dopóki nie połączą się ponownie."
+  ],
+  "a65ad03dda72be9a": "Wszystkie",
+  "fd9130d465678505": "Zatwierdzenia",
+  "26fd2dba1aa7dec3": "Pytania",
+  "e613dacb15c3f52e": "Ten wątek został zarchiwizowany.",
+  "734ccb95809a47c4": "Serwer rozłączony.",
+  "cf6b1ae6900f07b2": "Odpowiedziano już gdzie indziej.",
+  "6a85aec23509ec0b": "Już nie czeka.",
+  "84eeba5c59ec7b50": "Ten wątek prosi teraz o coś innego.",
+  "7e2cd93808d697f2": "Sprawdzanie, co się stało…",
+  "6fd1d5bd31362069": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nie jest już aktywny, więc nie musisz tu odpowiadać."
+  ],
+  "88ca224174f6a442": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " czekał na tym serwerze. Połącz się ponownie, aby sprawdzić, czy nadal czeka."
+  ],
+  "9faa94c347e8f1d7": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " został już rozstrzygnięty, więc nie można tu odpowiedzieć ponownie."
+  ],
+  "f7b33eeb03524cf3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " przestał czekać bez odpowiedzi, więc nie ma czego wysłać."
+  ],
+  "cfc559dbc0a0d77b": [
+    "Prośba wybrana w ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to nie ta, którą wątek pokazuje teraz. Nic nie wysłano."
+  ],
+  "0b931618ebcb9f55": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " zniknął z listy. Nic nie wysłano."
+  ],
+  "4b0fd90100b02f9e": "Następna pozycja",
+  "ef942defa65dfa44": "Połącz się ponownie, aby sprawdzić, czy coś na Ciebie czeka.",
+  "3b0c0c31f9b63cfb": "odpowiedź lub powód",
+  "5328280f2378f34c": "otwórz wątek",
+  "11f3b540d6c64070": "Ścieżka nawigacji „Potrzebuje Ciebie”",
+  "1b7c524fccf06537": "Potrzebuje Ciebie",
+  "6b656d7b276af76c": "Uwagi przy odrzuceniu",
+  "5b6b6643dcee8cc1": "Opcjonalne uwagi przy odrzuceniu (r).",
+  "d48253d92b626e7f": "Serwer rozłączony. Połącz się ponownie, aby zobaczyć szczegóły i odpowiedzieć.",
+  "b6934a79ef555d80": "Wczytywanie szczegółów zatwierdzenia…",
+  "9aafd9e6bef0194a": "Ten wątek został usunięty.",
+  "1801abc8c212aacc": "To zatwierdzenie już nie oczekuje.",
+  "2db7640f9736bb97": [
+    "Aplikacja: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b4ebcbd07337a9be": "Proces dostawcy już nie działa. Otwórz wątek, aby go przerwać lub uruchomić ponownie.",
+  "9318b16f5425631c": "Połącz się ponownie, aby zatwierdzić lub odrzucić tę prośbę.",
+  "4821e70a4a0b9eef": "Wysyłanie decyzji…",
+  "e744ce4f19a3440b": [
+    "Nie udało się przesłać: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a6671b60c60becd9": [
+    "Potwierdzić ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "? Naciśnij"
+  ],
+  "0982c1b3c4dea1bc": "Możesz przeczytać tę prośbę, ale nie możesz tu na nią odpowiedzieć.",
+  "4941c09b54d80842": "Połącz się ponownie, aby odpowiedzieć na tę prośbę.",
+  "7f84bf92a558c39f": "Wczytywanie prośby…",
+  "3c6f974e1c974ded": "Własna odpowiedź",
+  "558ce19a5f1458f3": "Albo wpisz własną odpowiedź… (r)",
+  "ad248eb1bb6e1bc4": "Wpisz odpowiedź… (r)",
+  "2dadc909deeb8e1c": "Otwórz wątek, aby dokończyć przesyłanie załączników tego pytania lub je usunąć.",
+  "2ae26c31a6973940": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " załącznik zostanie wysłany z wpisaną odpowiedzią."],
+        "few": [["count"], " załączniki zostaną wysłane z wpisaną odpowiedzią."],
+        "many": [["count"], " załączników zostanie wysłanych z wpisaną odpowiedzią."],
+        "other": [["count"], " załącznika zostanie wysłane z wpisaną odpowiedzią."]
+      }
+    ]
+  ],
+  "b9366d46f8d622e4": "Hasło lub link",
+  "6cb24609520cffac": "Pytanie",
+  "a7ca19c8360f35e2": "Serwer rozłączony. Połącz się ponownie, aby zobaczyć to pytanie i na nie odpowiedzieć.",
+  "818b1257b38c0444": "Ten wątek czeka na hasło lub link logowania, które możesz podać tylko Ty. Otwórz wątek, aby je podać.",
+  "7bc8fc1311cdcf5a": "Wczytywanie pytania…",
+  "802dfa47af0c8ed1": "To pytanie nie czeka już na odpowiedź.",
+  "144f2f35570000e1": "Proces dostawcy już nie działa. Otwórz wątek, aby kontynuować rozmowę.",
+  "2d1108a971e2dcef": "Połącz się ponownie, aby odpowiedzieć na to pytanie.",
+  "45fd97cf722895e7": "Wysyłanie odpowiedzi…",
+  "5f1a4bda3909fd16": [
+    "Nie udało się wysłać odpowiedzi: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "9bd963f2cf3f6bf8": "Przełączaj opcje cyframi lub kliknięciem, a potem naciśnij Enter.",
+  "b6ac7dfa3d96ba84": [
+    "Wpisz odpowiedź i naciśnij ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "300e9670d16701f5": "Prześlij odpowiedź",
+  "cb83e14ad717d5f0": "Następne pytanie",
+  "cc1a4638306a2fe8": "Połącz się ponownie, aby odpowiedzieć na to pytanie przepływu pracy.",
+  "d61854e4365dd06a": "Przepływy pracy są wyłączone na tym serwerze. Włącz je, aby odpowiedzieć.",
+  "afdeac6d40e2bd89": "Czekamy na najnowszą listę z serwera, zanim odpowiesz.",
+  "55bfe8c12c88d994": "Zatwierdzenie MCP",
+  "5ae2b3ee66548b5c": "Zatwierdzenie uprawnień",
+  "655d25b52bc24410": "Potrzebuje Ciebie: Przełącz",
+  "67f2e6c337db2c36": ["Potrzebuje Ciebie (", ["shortcut"], ")"],
+  "4b4347a583a51a97": "Potrzebuje Ciebie"
 }
