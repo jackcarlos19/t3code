@@ -61,10 +61,10 @@ property of `T3`: take what you use at the top of the file, as the quick start d
 `step(…)` without that line is a `ReferenceError`.
 
 - **Definitions & body**: `workflow`, `step`, `agent`, `ask`, `wait`, `sleep`, `title`, `stop`, `skip`, `invoke`, `within`
-- **Inside `step` / `onEnd` only**: `store`, `signal`, `signalAll`, `start`, `runs`, `cancel`
+- **Inside `step` / `onEnd` only**: `store`, `signal`, `signalAll`, `start`, `runs`, `cancel`, `usage`, `threads`
 - **Trackers & hosts**: `issues`, `pullRequests` (triggers, step calls, and `pullRequests.wait` in the body)
 - **Triggers**: `every`, `daily`, `webhook`
-- **Schemas**: `Tick`, `WebhookRequest`, `Issue`, `IssueDetail`, `PullRequest`, `PullRequestStanding`
+- **Schemas**: `Tick`, `WebhookRequest`, `Issue`, `IssueDetail`, `PullRequest`, `PullRequestStanding`, `UsageLimitAccount`, `UsageLimitWindow`, `ThreadStatus`, `ThreadSummary`, `ThreadSendResult`
 
 ### Effect v4 `Schema` cheatsheet
 
@@ -340,6 +340,84 @@ Effect.fn(function* () {
   }
   yield* step("merge", { returns: Schema.Void }, pullRequests.act({ project, url }, "merge"));
 });
+```
+
+## Usage limits and threads
+
+Inspect subscription quota the server already knows (Usage → Limits) and list or message existing threads with plain code—no agent turn needed. All three calls run **only inside `step` or `onEnd`**.
+
+| Call                                                          | Where            | Returns                                                                                                     |
+| ------------------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------- |
+| `usage.limits()`                                              | `step` / `onEnd` | `UsageLimitAccount[]` (`{ provider, account, plan, source, checkedAt, windows }`). Reuses cached readings.  |
+| `threads.list({ project?, status?, titleContains?, limit? })` | `step` / `onEnd` | `ThreadSummary[]` (`{ id, projectId, title, status, lastActivityAt }`), newest first (default 50, max 500). |
+| `threads.send({ thread, text, key, project? })`               | `step` / `onEnd` | `ThreadSendResult` (`{ threadId, messageId, runId, delivery }`). Queues a user message idempotently.        |
+
+- **Usage windows:** Each entry in `windows` has `{ id, kind, label, usedPercent, resetsAt, windowDurationMins }`, where `kind` is `"session" | "weekly" | "monthly" | "other"`. `provider` is the driver kind (for example `"codex"`, `"claudeAgent"`, `"cursor"`).
+- **Filtering threads:** `project` takes a project id or absolute folder path; `status` takes one status or an array (for example `"idle"` or `["idle", "completed"]`); `titleContains` matches case-insensitively.
+- **Idempotent sends:** `thread` takes a thread id or a `ThreadSummary` from `threads.list`. Derive `key` from `run.id` or `payload` so re-running a step with the same `(thread, key)` queues nothing new. Pass optional `project` to verify the thread belongs to that project.
+
+Example: wake an idle thread when a weekly window is behind pace.
+
+```ts
+const {
+  workflow,
+  step,
+  skip,
+  every,
+  usage,
+  threads,
+  Tick,
+  UsageLimitAccount,
+  ThreadSummary,
+  ThreadSendResult,
+} = T3;
+
+workflow(
+  "pace-nudge",
+  { version: 1, payload: Tick, triggers: [every("1 hour")] },
+  Effect.fn(function* (tick, run) {
+    const accounts = yield* step(
+      "limits",
+      { returns: Schema.Array(UsageLimitAccount) },
+      usage.limits(),
+    );
+    const now = Date.parse(tick.scheduledAt);
+    const behindPace = accounts.some((account) =>
+      account.windows.some((window) => {
+        if (window.kind !== "weekly" || window.resetsAt === null) return false;
+        const durationMs = (window.windowDurationMins ?? 7 * 24 * 60) * 60_000;
+        const elapsedPercent =
+          ((durationMs - (Date.parse(window.resetsAt) - now)) / durationMs) * 100;
+        return window.usedPercent < elapsedPercent - 10;
+      }),
+    );
+    if (!behindPace) return yield* skip("on pace");
+
+    const idle = yield* step(
+      "idle-threads",
+      { returns: Schema.Array(ThreadSummary) },
+      threads.list({
+        project: "/home/me/app",
+        status: ["idle", "completed"],
+        titleContains: "backlog",
+        limit: 1,
+      }),
+    );
+    const target = idle[0];
+    if (target === undefined) return yield* skip("no idle thread");
+
+    yield* step(
+      "wake",
+      { returns: ThreadSendResult },
+      threads.send({
+        thread: target,
+        project: "/home/me/app",
+        text: "Weekly quota is behind pace. Pick up the next backlog item.",
+        key: `${run.id}/wake`,
+      }),
+    );
+  }),
+);
 ```
 
 ## Triggers

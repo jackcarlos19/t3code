@@ -10,7 +10,11 @@ export * as Schema from "effect/Schema";
 export { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 export { issues, pullRequests } from "./forgeApi.ts";
 export { cancel, runs, signal, signalAll, start, store, withdraw } from "./stepServices.ts";
+export { threads } from "./threadsApi.ts";
+export { usage } from "./usageApi.ts";
 export { Issue, IssueDetail, PullRequest, PullRequestStanding } from "./WorkflowForge.ts";
+export { ThreadSendResult, ThreadStatus, ThreadSummary } from "./WorkflowThreads.ts";
+export { UsageLimitAccount, UsageLimitWindow } from "./WorkflowUsage.ts";
 export {
   invoke,
   skip,

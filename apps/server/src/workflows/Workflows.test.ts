@@ -2,7 +2,17 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { ProjectId } from "@t3tools/contracts";
+import {
+  type OrchestrationV2ThreadShell,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunId,
+  type ServerProvider,
+  ThreadId,
+  UsageLimitSourceId,
+  type UsageLimitSourceSnapshot,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -23,6 +33,8 @@ import { expect } from "vite-plus/test";
 import { daily, every, Tick, webhook, WebhookRequest } from "./triggers.ts";
 import { issues, pullRequests } from "./forgeApi.ts";
 import { cancel, runs, signalAll, start, withdraw } from "./stepServices.ts";
+import { threads } from "./threadsApi.ts";
+import { usage } from "./usageApi.ts";
 import {
   type InRun,
   invoke,
@@ -49,7 +61,13 @@ import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowR
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
+import * as WorkflowThreads from "./WorkflowThreads.ts";
+import * as WorkflowUsage from "./WorkflowUsage.ts";
 import {
   Issue,
   PullRequest,
@@ -1091,6 +1109,112 @@ const harness = Effect.fnUntraced(function* (
   // One database file, so a second engine built from it is the server after a restart.
   const agents = fakeAgents();
   const forge = fakeForge();
+  const usageProviders: Array<ServerProvider> = [];
+  const usageSources: Array<UsageLimitSourceSnapshot> = [];
+  const threadShells: Array<
+    OrchestrationV2ThreadShell & { readonly deletedAt: DateTime.Utc | null }
+  > = [];
+  const sentMessages: Array<ThreadManagement.ThreadManagementSendInput> = [];
+  const sendReceipts = new Map<string, ThreadManagement.ThreadManagementSendResult>();
+  const usageLayer = WorkflowUsage.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.flatMap(SqlClient.SafeIntegers, (bigInts) =>
+            bigInts
+              ? Effect.die(new Error("called with the engine's BigInts on"))
+              : Effect.sync(() => [...usageProviders]),
+          ),
+        }),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({
+          current: Effect.flatMap(SqlClient.SafeIntegers, (bigInts) =>
+            bigInts
+              ? Effect.die(new Error("called with the engine's BigInts on"))
+              : Effect.sync(() => [...usageSources]),
+          ),
+        }),
+      ),
+    ),
+  );
+  const threadsLayer = WorkflowThreads.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          listProjectThreads: ({ projectId }) =>
+            Effect.flatMap(SqlClient.SafeIntegers, (bigInts) =>
+              bigInts
+                ? Effect.die(new Error("called with the engine's BigInts on"))
+                : Effect.sync(
+                    () =>
+                      threadShells
+                        .filter((shell) => shell.archivedAt === null && shell.deletedAt === null)
+                        .filter((shell) => projectId === undefined || shell.projectId === projectId)
+                        .toSorted(
+                          (left, right) =>
+                            DateTime.toEpochMillis(right.updatedAt) -
+                            DateTime.toEpochMillis(left.updatedAt),
+                        )
+                        .map((shell) => ({
+                          id: shell.id,
+                          projectId: shell.projectId,
+                          title: shell.title,
+                          updatedAt: shell.updatedAt,
+                        })) as never,
+                  ),
+            ),
+          listActiveShellIndex: () =>
+            Effect.sync(
+              () =>
+                threadShells
+                  .filter((shell) => shell.archivedAt === null && shell.deletedAt === null)
+                  .map((shell) => ({
+                    id: shell.id,
+                    mayBeLive: shell.activityRunStatus != null,
+                  })) as never,
+            ),
+          getShellSnapshot: (options) =>
+            Effect.sync(() => {
+              const byId = new Map(threadShells.map((shell) => [shell.id, shell] as const));
+              return {
+                threads: (options?.threadIds ?? []).flatMap((id) => {
+                  const found = byId.get(id);
+                  return found === undefined ? [] : [found];
+                }),
+              } as never;
+            }),
+          getThreadShell: (threadId) =>
+            Effect.sync(
+              () => (threadShells.find((shell) => shell.id === threadId) ?? null) as never,
+            ),
+          sendToThread: (input) =>
+            Effect.flatMap(SqlClient.SafeIntegers, (bigInts) =>
+              bigInts
+                ? Effect.die(new Error("called with the engine's BigInts on"))
+                : Effect.sync(() => {
+                    const existing = sendReceipts.get(input.commandId);
+                    if (existing !== undefined) return existing;
+                    sentMessages.push(input);
+                    const result = {
+                      run: { id: RunId.make(`run-${sentMessages.length}`) },
+                      delivery: "queued",
+                    } as unknown as ThreadManagement.ThreadManagementSendResult;
+                    sendReceipts.set(input.commandId, result);
+                    return result;
+                  }),
+            ),
+        }),
+        Layer.mock(ProjectService.ProjectService)({
+          getByWorkspaceRoot: (workspaceRoot) =>
+            Effect.succeed(
+              workspaceRoot === "/repos/alpha"
+                ? Option.some({ id: ProjectId.make("project-a") } as never)
+                : Option.none(),
+            ),
+        }),
+        NodeCrypto.layer,
+      ),
+    ),
+  );
   const all = [
     triage,
     land,
@@ -1108,6 +1232,8 @@ const harness = Effect.fnUntraced(function* (
     WorkflowEngine.layer(registered, store).pipe(
       Layer.provide(Layer.succeed(WorkflowAgents, agentService(agents))),
       Layer.provide(Layer.succeed(WorkflowForge, forge.service)),
+      Layer.provide(usageLayer),
+      Layer.provide(threadsLayer),
       Layer.provide(database),
       Layer.provide(NodeCrypto.layer),
     );
@@ -1124,7 +1250,20 @@ const harness = Effect.fnUntraced(function* (
       Effect.scoped(Effect.provide(use, engineOf(registered))),
       Effect.forever(Effect.andThen(clock.await, TestClock.adjust("1 second"))),
     );
-  return { counts, failures, latch, boot, agents, forge, clock, database };
+  return {
+    counts,
+    failures,
+    latch,
+    boot,
+    agents,
+    forge,
+    usageProviders,
+    usageSources,
+    threadShells,
+    sentMessages,
+    clock,
+    database,
+  };
 });
 
 /** The store the engine writes to, for a test to leave what a crash would have left. */
@@ -3943,6 +4082,253 @@ it.effect("a run cancelled while its start is in flight never executes a step", 
         assert.equal(yield* Ref.get(executed), 0);
       }),
       [effects],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "steps read usage limits, list filtered threads, and send idempotent messages while failing on missing threads",
+  () =>
+    Effect.gen(function* () {
+      const { boot, usageProviders, usageSources, threadShells, sentMessages } = yield* harness();
+      usageProviders.push({
+        instanceId: ProviderInstanceId.make("codex"),
+        driver: ProviderDriverKind.make("codex"),
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated", email: "user@example.com", label: "Plus" },
+        models: [],
+        slashCommands: [],
+        capabilities: {},
+        usageLimits: {
+          checkedAt: "2026-05-01T10:00:00.000Z",
+          windows: [
+            {
+              id: "secondary",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 20,
+              resetsAt: "2026-05-06T00:00:00.000Z",
+              windowDurationMins: 10080,
+            },
+          ],
+        },
+      } as unknown as ServerProvider);
+      usageSources.push({
+        id: UsageLimitSourceId.make("hub"),
+        kind: "cliproxy",
+        label: "Hub",
+        checkedAt: "2026-05-01T10:01:00.000Z",
+        accounts: [
+          {
+            id: "claude.json",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            email: "hub@example.com",
+            usageLimits: {
+              checkedAt: "2026-05-01T10:01:00.000Z",
+              windows: [
+                {
+                  id: "seven_day",
+                  kind: "weekly",
+                  label: "7d",
+                  usedPercent: 15,
+                  resetsAt: "2026-05-07T00:00:00.000Z",
+                  windowDurationMins: 10080,
+                },
+              ],
+            },
+          },
+        ],
+      });
+      const makeShell = (input: {
+        readonly id: string;
+        readonly projectId: string;
+        readonly title: string;
+        readonly status: OrchestrationV2ThreadShell["status"];
+        readonly activityRunStatus?: OrchestrationV2ThreadShell["activityRunStatus"];
+        readonly updatedAt: string;
+      }) =>
+        ({
+          id: ThreadId.make(input.id),
+          projectId: ProjectId.make(input.projectId),
+          title: input.title,
+          status: input.status,
+          activityRunStatus: input.activityRunStatus ?? null,
+          pendingBackgroundTasks: [],
+          updatedAt: DateTime.makeUnsafe(input.updatedAt),
+          archivedAt: null,
+          deletedAt: null,
+        }) as unknown as OrchestrationV2ThreadShell & { readonly deletedAt: DateTime.Utc | null };
+      threadShells.push(
+        makeShell({
+          id: "t-idle",
+          projectId: "project-a",
+          title: "Backlog Sweep",
+          status: "idle",
+          updatedAt: "2026-05-01T09:00:00.000Z",
+        }),
+        makeShell({
+          id: "t-busy",
+          projectId: "project-a",
+          title: "Backlog Deploy",
+          status: "completed",
+          activityRunStatus: "running",
+          updatedAt: "2026-05-01T11:00:00.000Z",
+        }),
+        makeShell({
+          id: "t-other",
+          projectId: "project-b",
+          title: "Backlog Other",
+          status: "idle",
+          updatedAt: "2026-05-01T10:00:00.000Z",
+        }),
+      );
+
+      let sendAttempts = 0;
+      const onEndEvents: Array<number> = [];
+      const watcher = workflow(
+        "quota-watcher",
+        {
+          version: 1,
+          payload: Schema.Struct({ target: Schema.String }),
+          returns: Schema.Struct({
+            providers: Schema.Array(Schema.String),
+            matched: Schema.Array(Schema.String),
+            sentRunId: Schema.String,
+          }),
+          onEnd: () =>
+            Effect.map(usage.limits(), (limits) => {
+              onEndEvents.push(limits.length);
+            }),
+        },
+        Effect.fn(function* (payload, run) {
+          const limits = yield* step(
+            "limits",
+            { returns: Schema.Array(WorkflowUsage.UsageLimitAccount), ...once },
+            usage.limits(),
+          );
+          const matched = yield* step(
+            "threads",
+            { returns: Schema.Array(WorkflowThreads.ThreadSummary), ...once },
+            threads.list({
+              project: "/repos/alpha",
+              status: "idle",
+              titleContains: "sweep",
+              limit: 5,
+            }),
+          );
+          const sent = yield* step(
+            "wake",
+            { returns: WorkflowThreads.ThreadSendResult, ...once },
+            Effect.gen(function* () {
+              const result = yield* threads.send({
+                thread: payload.target,
+                text: "Weekly window is under pace; pick up the next item.",
+                key: `${run.id}/wake`,
+              });
+              sendAttempts += 1;
+              if (sendAttempts === 1) {
+                return yield* Effect.fail("transient crash after send");
+              }
+              return result;
+            }),
+          );
+          return {
+            providers: limits.map((entry) => entry.provider),
+            matched: matched.map((entry) => entry.id),
+            sentRunId: sent.runId,
+          };
+        }),
+      );
+
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const { runId } = yield* workflows.start(
+            "quota-watcher",
+            { target: "t-idle" },
+            { idempotencyKey: "qw-1" },
+          );
+          const paused = yield* workflows.waitFor(runId, status("paused"));
+          assert.include(paused.detail ?? "", "transient crash after send");
+          assert.equal(sentMessages.length, 1);
+
+          yield* workflows.resume(runId);
+          const done = yield* workflows.waitFor(runId, status("completed"));
+          assert.equal(sendAttempts, 2);
+          // Re-running the step with the same key queued nothing new.
+          assert.equal(sentMessages.length, 1);
+          assert.deepStrictEqual(done.result, {
+            providers: ["codex", "claudeAgent"],
+            matched: ["t-idle"],
+            sentRunId: "run-1",
+          });
+          assert.deepStrictEqual(onEndEvents, [2]);
+
+          const missing = yield* workflows.start(
+            "quota-watcher",
+            { target: "t-does-not-exist" },
+            { idempotencyKey: "qw-missing" },
+          );
+          const failed = yield* workflows.waitFor(missing.runId, status("paused"));
+          assert.include(failed.detail ?? "", "Thread t-does-not-exist was not found.");
+        }),
+        [watcher],
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("usage and threads fail clearly outside step/onEnd and reject unknown options", () =>
+  Effect.gen(function* () {
+    assert.throws(() => usage.limits({ refresh: true } as never), /takes no options.*`refresh`/);
+    assert.throws(
+      () => threads.list({ bogus: true } as never),
+      /threads\.list does not take `bogus`/,
+    );
+    assert.throws(
+      () =>
+        threads.send({
+          thread: "t-1",
+          text: "hi",
+          key: "k-1",
+          extra: 1,
+        } as never),
+      /threads\.send does not take `extra`/,
+    );
+
+    const { boot } = yield* harness();
+    const bodyUsage = workflow("body-usage", { version: 1, payload: Schema.Struct({}) }, () =>
+      Effect.asVoid(usage.limits() as unknown as Effect.Effect<void, never, InRun>),
+    );
+    const bodyList = workflow("body-list", { version: 1, payload: Schema.Struct({}) }, () =>
+      Effect.asVoid(threads.list() as unknown as Effect.Effect<void, never, InRun>),
+    );
+    const bodySend = workflow("body-send", { version: 1, payload: Schema.Struct({}) }, () =>
+      Effect.asVoid(
+        threads.send({ thread: "t-1", text: "hi", key: "k-1" }) as unknown as Effect.Effect<
+          void,
+          never,
+          InRun
+        >,
+      ),
+    );
+
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        for (const [name, expected] of [
+          ["body-usage", "usage.limits can only be called inside `step` or `onEnd`."],
+          ["body-list", "threads.list can only be called inside `step` or `onEnd`."],
+          ["body-send", "threads.send can only be called inside `step` or `onEnd`."],
+        ] as const) {
+          const { runId } = yield* workflows.start(name, {}, { idempotencyKey: name });
+          const paused = yield* workflows.waitFor(runId, status("paused"));
+          assert.include(paused.detail ?? "", expected);
+        }
+      }),
+      [bodyUsage, bodyList, bodySend],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

@@ -15,6 +15,8 @@ import { checkOptions } from "./options.ts";
 import { type StepReferences, stepReferences } from "./runReferences.ts";
 import type { WorkflowDefinition } from "./workflow.ts";
 import { type SubjectInput, subjectReference, WorkflowForge } from "./WorkflowForge.ts";
+import type { WorkflowThreads } from "./WorkflowThreads.ts";
+import type { WorkflowUsage } from "./WorkflowUsage.ts";
 import type { WorkflowError, WorkflowInputError } from "./Workflows.ts";
 import {
   prefixUpperBound,
@@ -124,7 +126,24 @@ export class Runs extends Context.Service<
   }
 >()("t3/workflows/stepServices/Runs") {}
 
-export type InStep = KeyValues | Signals | Runs | WorkflowForge | StepReferences;
+/** Step-scoped usage limits service; absent in workflow bodies so outside-step calls fail cleanly. */
+export class StepUsage extends Context.Service<StepUsage, WorkflowUsage["Service"]>()(
+  "t3/workflows/stepServices/StepUsage",
+) {}
+
+/** Step-scoped threads service; absent in workflow bodies so outside-step calls fail cleanly. */
+export class StepThreads extends Context.Service<StepThreads, WorkflowThreads["Service"]>()(
+  "t3/workflows/stepServices/StepThreads",
+) {}
+
+export type InStep =
+  | KeyValues
+  | Signals
+  | Runs
+  | WorkflowForge
+  | StepUsage
+  | StepThreads
+  | StepReferences;
 
 /**
  * What a step needs of the engine, which exists only once the engine does, while the workflows
@@ -222,6 +241,8 @@ export const forStep = (
   keyValues: KeyValues["Service"],
   link: EngineLink["Service"],
   forge: WorkflowForge["Service"],
+  usage: WorkflowUsage["Service"],
+  threads: WorkflowThreads["Service"],
   runId: string,
   name: string,
 ): Context.Context<InStep> => {
@@ -229,6 +250,8 @@ export const forStep = (
   const sent = new Map<string, number>();
   return Context.make(KeyValues, keyValues).pipe(
     Context.add(WorkflowForge, forge),
+    Context.add(StepUsage, usage),
+    Context.add(StepThreads, threads),
     Context.merge(stepReferences(store, runId, name)),
     Context.add(
       Signals,

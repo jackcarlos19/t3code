@@ -683,3 +683,47 @@ it.effect(
       }).pipe(Effect.scoped, Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it.effect("workflow files see usage, threads, and their schemas on the T3 global", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-workflow-globals-" });
+    const file = path.join(directory, "globals.ts");
+    yield* fileSystem.writeFileString(
+      file,
+      `const {
+  workflow,
+  step,
+  usage,
+  threads,
+  UsageLimitAccount,
+  UsageLimitWindow,
+  ThreadStatus,
+  ThreadSummary,
+  ThreadSendResult,
+} = T3;
+if (
+  typeof usage?.limits !== "function" ||
+  typeof threads?.list !== "function" ||
+  typeof threads?.send !== "function" ||
+  !UsageLimitAccount ||
+  !UsageLimitWindow ||
+  !ThreadStatus ||
+  !ThreadSummary ||
+  !ThreadSendResult
+) {
+  throw new Error("missing usage or threads globals on T3");
+}
+workflow("globals-check", { version: 1, payload: Schema.Struct({}) }, () =>
+  step("ok", { returns: Schema.Void }, Effect.void),
+);
+`,
+    );
+    const definitions = yield* WorkflowRuntime.loadDefinitions(file);
+    assert.deepStrictEqual(
+      definitions.map((definition) => definition.name),
+      ["globals-check"],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);

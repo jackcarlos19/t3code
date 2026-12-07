@@ -83,6 +83,8 @@ import {
   Workflows,
 } from "./Workflows.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
+import * as WorkflowThreads from "./WorkflowThreads.ts";
+import * as WorkflowUsage from "./WorkflowUsage.ts";
 import { routineSpan, withoutRoutineSpans } from "@t3tools/shared/observability";
 
 const SWEEP_EVERY = Duration.seconds(15);
@@ -133,6 +135,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const keyValues = yield* KeyValues;
   const link = yield* EngineLink;
   const trackers = Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable);
+  const rawUsage = Option.getOrElse(
+    yield* Effect.serviceOption(WorkflowUsage.WorkflowUsage),
+    () => WorkflowUsage.unavailable,
+  );
+  const rawThreads = Option.getOrElse(
+    yield* Effect.serviceOption(WorkflowThreads.WorkflowThreads),
+    () => WorkflowThreads.unavailable,
+  );
   const messages = yield* Effect.serviceOption(MessageStorage.MessageStorage);
   const sharding = yield* Effect.serviceOption(Sharding.Sharding);
   const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
@@ -156,6 +166,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       comment: plain(trackers.pullRequests.comment),
       act: plain(trackers.pullRequests.act),
     },
+  });
+  const usage = WorkflowUsage.WorkflowUsage.of({
+    limits: rawUsage.limits.pipe(Effect.provideService(SqlClient.SafeIntegers, false)),
+  });
+  const threads = WorkflowThreads.WorkflowThreads.of({
+    list: plain(rawThreads.list),
+    send: plain(rawThreads.send),
   });
   const scope = yield* Scope.Scope;
   const agents = yield* WorkflowAgents;
@@ -874,7 +891,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             }),
           ),
         ),
-        Effect.provideContext(forStep(store, keyValues, link, forge, row.run_id, END_STEP)),
+        Effect.provideContext(
+          forStep(store, keyValues, link, forge, usage, threads, row.run_id, END_STEP),
+        ),
         // The sweep that runs it reads the engine's BigInts; the cleanup's own code must not.
         Effect.provideService(SqlClient.SafeIntegers, false),
         Effect.matchCauseEffect({
