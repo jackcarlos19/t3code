@@ -8,7 +8,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { isProjectWalled } from "@t3tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -265,9 +265,7 @@ const make = Effect.gen(function* () {
         : yield* projects.getShell(caller.projectId).pipe(Effect.mapError(unavailable));
     if (caller === null || Option.isNone(project)) return yield* refuse("caller-gone");
     const own = caller.projectId;
-    if (own === hubProjectId || !resolveProjectSettings(settings, own).settings.agentWall) {
-      return false;
-    }
+    if (!isProjectWalled(settings, own)) return false;
 
     const reach = yield* toolReach;
     if (reach === "beyond" || reach === "unknown") return yield* refuse(reach);

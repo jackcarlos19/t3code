@@ -1544,23 +1544,37 @@ const make = Effect.gen(function* () {
 });
 
 // Pull requests live on the calling thread's forge; a named thread is checked like any other.
+// `PullRequestService` refuses a walled project's route into another project on every read and
+// write, so tools that only act on a pull request are "own".
 const walls = Effect.gen(function* () {
   const locateAll = yield* makeLocateAll;
-  // A guide is kept with the project that holds its pull request, found by URL or repository.
-  const guideReach = (
+  const pullRequests = yield* PullRequestService.PullRequestService;
+  // A pull request kept on a thread or in a guide is read later, so the wall places it now, in
+  // the project whose checkout the service routes it through.
+  const routedReach = (
     targets: ReadonlyArray<Omit<PullRequestTargetInput, "threadId">>,
     scope: McpInvocationContext.McpInvocationScope,
   ) =>
     locateAll(targets).pipe(
-      Effect.map((located): McpWall.Reach =>
-        located.some((entry) => entry.target === null)
-          ? "unknown"
-          : {
-              projects: located.flatMap((entry) => {
-                const project = entry.project ?? entry.callerProject;
-                return project === undefined ? [] : [project.id];
-              }),
-            },
+      Effect.flatMap((located) =>
+        Effect.forEach(located, ({ target, callerProject }) =>
+          target === null || callerProject === undefined
+            ? Effect.succeedNone
+            : pullRequests
+                .routedProjectId({
+                  projectId: callerProject.id,
+                  host: target.host,
+                  repository: target.repository,
+                  number: target.number,
+                })
+                .pipe(Effect.option),
+        ),
+      ),
+      Effect.map((routed) =>
+        Option.match(Option.all(routed), {
+          onNone: (): McpWall.Reach => "unknown",
+          onSome: (projects): McpWall.Reach => ({ projects }),
+        }),
       ),
       Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
       Effect.mapError(
@@ -1569,15 +1583,19 @@ const walls = Effect.gen(function* () {
       ),
     );
   return {
-    link_pull_request: "own",
-    link_pull_requests: "own",
+    link_pull_request: (input, scope) => routedReach([input], scope),
+    link_pull_requests: ({ urls }, scope) =>
+      routedReach(
+        urls.map((url) => ({ url })),
+        scope,
+      ),
     unlink_pull_request: "own",
     unlink_pull_requests: "own",
     list_thread_pull_requests: "own",
-    watch_pull_request: "own",
+    watch_pull_request: (input, scope) => routedReach([input], scope),
     unwatch_pull_request: "own",
-    write_pull_request_guides: ({ pullRequests }, scope) => guideReach(pullRequests, scope),
-    read_pull_request_guide: (input, scope) => guideReach([input], scope),
+    write_pull_request_guides: ({ pullRequests: targets }, scope) => routedReach(targets, scope),
+    read_pull_request_guide: (input, scope) => routedReach([input], scope),
     pull_request_read: "own",
     pull_request_list: "own",
     pull_request_create: "own",

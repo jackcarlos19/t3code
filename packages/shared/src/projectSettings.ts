@@ -78,6 +78,14 @@ export function resolveProjectSettings(
   return projectFile === undefined ? resolved : applyProjectFile(resolved, projectFile);
 }
 
+/** Whether a project's agents are walled in to it. The hub project never is. */
+export function isProjectWalled(settings: ServerSettings, projectId: ProjectId): boolean {
+  return (
+    projectId !== settings.agentWallHubProjectId &&
+    resolveProjectSettings(settings, projectId).settings.agentWall
+  );
+}
+
 function applyProjectFile(
   resolved: ResolvedProjectSettings,
   projectFile: T3ProjectFile | null,
