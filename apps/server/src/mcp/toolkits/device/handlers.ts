@@ -19,6 +19,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { WalledAgent } from "../../WalledAgent.ts";
 import { DeviceScreenshotToolkit, DeviceStandardToolkit, DeviceToolkit } from "./tools.ts";
 
 function agentDeviceTargetArgs(device: DeviceSummary): ReadonlyArray<string> {
@@ -232,7 +233,7 @@ const pickDevice = Effect.fn("handlers.pickDevice")(function* (
 /**
  * agent-device refuses a device another session holds, and a thread keeps its session after its
  * run ends. Releases the claims of threads that are no longer running and returns the rest, which
- * may still be using it.
+ * may still be using it. A walled agent neither releases nor learns of another project's claims.
  */
 const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
   readonly threadId: ThreadId;
@@ -241,8 +242,16 @@ const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
 }) {
   const devices = yield* DeviceService.DeviceService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
+  const agent = yield* WalledAgent;
   const holders: Array<string> = [];
   for (const claim of yield* devices.agentClaims(opened)) {
+    // A claim the wall cannot place is treated as another project's.
+    if (
+      agent &&
+      !(yield* agent.ownsThread(claim.threadId).pipe(Effect.orElseSucceed(() => false)))
+    ) {
+      continue;
+    }
     let holder: string | undefined;
     // Read once the device lifecycle lock is held, so a holder that resumed while the release
     // queued for the lock keeps its session. An unreadable thread is treated as running.

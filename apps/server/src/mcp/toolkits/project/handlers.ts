@@ -236,7 +236,9 @@ const walls = {
   t3_project_list: "beyond",
   t3_project_read: "own",
   t3_project_create: "beyond",
-  t3_project_update: "own",
+  // A project's folders set what its wall holds, so only the person can move or add them.
+  t3_project_update: ({ workspaceRoot, trackedFolders }) =>
+    workspaceRoot === undefined && trackedFolders === undefined ? "own" : "beyond",
   // Deleting a project also takes down its wall.
   t3_project_delete: "beyond",
   t3_project_clone: "beyond",

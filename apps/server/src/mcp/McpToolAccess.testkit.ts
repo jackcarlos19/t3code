@@ -20,6 +20,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as ServerSettings from "../serverSettings.ts";
 import type { Tool, Toolkit } from "effect/ai";
 
+import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpWall from "./McpWall.ts";
 
@@ -116,8 +117,15 @@ export const layerNoWalls = Layer.succeed(
   McpWall.McpWall.of({ check: () => Effect.undefined }),
 );
 
-/** The real wall, with `projectId` walled and each thread in `threads` placed in its project. */
-export const layerWalled = (projectId: ProjectId, threads: Readonly<Record<string, ProjectId>>) =>
+/**
+ * The real wall, with `projectId` walled and each thread in `threads` placed in its project. A
+ * `deleted` thread has no shell but keeps its record, as in the projection store.
+ */
+export const layerWalled = (
+  projectId: ProjectId,
+  threads: Readonly<Record<string, ProjectId>>,
+  deleted: ReadonlyArray<ThreadId> = [],
+) =>
   McpWall.layer.pipe(
     Layer.provide(
       ServerSettings.layerTest({ projectSettingsOverrides: { [projectId]: { agentWall: true } } }),
@@ -126,7 +134,7 @@ export const layerWalled = (projectId: ProjectId, threads: Readonly<Record<strin
       Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: (threadId) =>
           Effect.succeed(
-            threads[threadId] === undefined
+            threads[threadId] === undefined || deleted.includes(threadId)
               ? null
               : { ...liveThreadShell(threadId), projectId: threads[threadId] },
           ),
@@ -141,11 +149,29 @@ export const layerWalled = (projectId: ProjectId, threads: Readonly<Record<strin
     Layer.provide(
       Layer.mock(ProjectionStore.ProjectionStoreV2)({
         getThreadRecords: () => Effect.succeed({ runs: [] } as never),
+        findThread: (threadId) =>
+          Effect.succeed(
+            threads[threadId] === undefined
+              ? null
+              : ({
+                  id: threadId,
+                  projectId: threads[threadId],
+                  deletedAt: deleted.includes(threadId) ? EPOCH : null,
+                } as never),
+          ),
       }),
     ),
     Layer.provide(Layer.mock(EventSink.EventSinkV2)({})),
     Layer.provide(IdAllocator.layer),
   );
+
+/** What the wall hands a walled caller's handlers, as `McpToolAccess` provides it to them. */
+export const walledAgent = (scope: McpInvocationContext.McpInvocationScope) =>
+  Effect.gen(function* () {
+    const wall = yield* McpWall.McpWall;
+    const checked = yield* wall.check(scope, "test", Effect.succeed("own"), {});
+    return checked?.agent;
+  });
 
 /** `McpToolAccess.toLayer` for a test toolkit whose tools all act only on their caller. */
 export const toLayerOwn = <Tools extends Record<string, Tool.Any>, EX = never, RX = never>(

@@ -1128,6 +1128,71 @@ it.effect("a walled agent cannot delete its own project, which would take its wa
   }),
 );
 
+it.effect("a walled agent cannot add folders to its own project, but can change the rest", () =>
+  Effect.gen(function* () {
+    const updates: Array<Record<string, unknown>> = [];
+    const projectId = ProjectId.make("project:client-target");
+    const callerThread = {
+      id: ThreadId.make("thread:walled"),
+      projectId,
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      activeRunId: "run:walled",
+      archivedAt: null,
+      deletedAt: null,
+    } as unknown as OrchestrationV2ThreadShell;
+    const harness = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched: [],
+      callerThread,
+    });
+    const dependencies = Layer.merge(
+      harness.dependencies,
+      Layer.mock(Project.ProjectService)({
+        update: (input) =>
+          Effect.sync(() => {
+            updates.push({ ...input });
+            return { ...deletedProject(input.projectId), deletedAt: null } as never;
+          }),
+      }),
+    );
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+          Layer.provide(
+            layerWalled(projectId, { [callerThread.id]: projectId }).pipe(
+              Layer.provide(Layer.mock(WallPullRequests.PullRequestService)({})),
+            ),
+          ),
+          Layer.provide(dependencies),
+        ),
+      ),
+    );
+    const update = (params: Record<string, unknown>) =>
+      toolkit
+        .handle("t3_project_update", { projectId, ...params } as never)
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    // Another project's checkout, added or made the root, would bring its pull requests along.
+    const widened = [
+      yield* update({ trackedFolders: [{ name: "other", path: "/projects/other-product" }] }),
+      yield* update({ workspaceRoot: "/projects/other-product" }),
+    ];
+    for (const refused of widened) {
+      expect(refused.at(-1)?.result).toMatchObject({
+        code: "capability_denied",
+        message: expect.stringContaining("This project is walled"),
+      });
+    }
+    expect(updates).toEqual([]);
+
+    yield* update({ title: "Renamed", autoPull: true });
+    expect(updates).toEqual([expect.objectContaining({ projectId, title: "Renamed" })]);
+  }),
+);
+
 it.effect("an agent cannot delete the built-in scratch project, even with force", () =>
   Effect.gen(function* () {
     const deleted: Array<ProjectId> = [];

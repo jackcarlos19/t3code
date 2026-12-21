@@ -118,18 +118,14 @@ const makeWorld = (
         Effect.fail(new OrchestratorMcpFailure({ code: "invalid_request", message: "Reached." })),
       ),
     );
+  // As in the projection store: a deleted thread has no shell but keeps its record.
+  const deleted = (threadId: ThreadId) => gone.threads?.includes(threadId) === true;
   const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
     getThreadShell: (threadId) =>
       Effect.succeed(
-        projectOf[threadId] === undefined
+        projectOf[threadId] === undefined || deleted(threadId)
           ? null
-          : {
-              ...liveThreadShell(threadId),
-              projectId: projectOf[threadId],
-              deletedAt: gone.threads?.includes(threadId)
-                ? DateTime.makeUnsafe("2026-12-07T00:00:00.000Z")
-                : null,
-            },
+          : { ...liveThreadShell(threadId), projectId: projectOf[threadId] },
       ),
   });
   const projects = Layer.mock(ProjectStore.ProjectStoreV2)({
@@ -148,6 +144,18 @@ const makeWorld = (
     Layer.provide(IdAllocator.layer),
     Layer.provide(
       Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        findThread: (threadId) =>
+          Effect.succeed(
+            projectOf[threadId] === undefined
+              ? null
+              : ({
+                  id: threadId,
+                  projectId: projectOf[threadId],
+                  deletedAt: deleted(threadId)
+                    ? DateTime.makeUnsafe("2026-12-07T00:00:00.000Z")
+                    : null,
+                } as never),
+          ),
         getThreadRecords: () =>
           Effect.succeed({
             runs: [
@@ -402,11 +410,10 @@ it.effect("refuses a walled agent whose project was deleted with its own wall", 
 });
 
 it.effect("refuses ids a walled agent cannot place in its project", () => {
-  const world = makeWorld(walled, { threads: [otherA] });
+  const world = makeWorld(walled);
   return Effect.gen(function* () {
     const refusals = [
       yield* call(agentA, "t3_thread_read", { threadId: ThreadId.make("thread:nowhere") }),
-      yield* call(agentA, "t3_thread_read", { threadId: otherA }),
       yield* call(agentA, "t3_thread_read", {
         threadId: formatThreadLink({ environmentId, threadId: coordinatorB }),
       }),
@@ -417,6 +424,23 @@ it.effect("refuses ids a walled agent cannot place in its project", () => {
     ];
     for (const refusal of refusals) expect(refusal).toContain("This project is walled");
     expect(world.reached).toEqual([]);
+  }).pipe(Effect.provide(world.layer));
+});
+
+it.effect("keeps a deleted thread in the project it was in", () => {
+  const world = makeWorld(walled, { threads: [otherA, coordinatorB, hubThread] });
+  return Effect.gen(function* () {
+    // Its own deleted thread passes the wall: what is left of it is the handler's to answer.
+    yield* call(agentA, "t3_thread_read", { threadId: otherA });
+    const refused = yield* call(agentA, "t3_thread_read", { threadId: coordinatorB });
+    const toDeletedHub = yield* call(agentA, "t3_thread_send", {
+      threadId: hubThread,
+      message: "done",
+    });
+    expect(world.reached).toEqual(["t3_thread_read"]);
+    expect(world.sent).toEqual([]);
+    expect(refused).toContain("reaches another project");
+    expect(toDeletedHub).toContain("cannot find in this project");
   }).pipe(Effect.provide(world.layer));
 });
 
