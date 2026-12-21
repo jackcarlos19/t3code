@@ -230,32 +230,10 @@ const pickDevice = Effect.fn("handlers.pickDevice")(function* (
   return candidates.find((device) => device.booted) ?? candidates[0]!;
 });
 
-const holdersNotice = ({
-  named,
-  unnamed,
-}: {
-  readonly named: ReadonlyArray<string>;
-  readonly unnamed: number;
-}) => {
-  const count = named.length + unnamed;
-  if (count === 0) return undefined;
-  const who = [
-    ...(named.length === 0
-      ? []
-      : [`${named.length === 1 ? "Thread" : "Threads"} ${named.join(", ")}`]),
-    ...(unnamed === 0 ? [] : [unnamed === 1 ? "another thread" : `${unnamed} other threads`]),
-  ].join(" and ");
-  const subject = who.charAt(0).toUpperCase() + who.slice(1);
-  return count === 1
-    ? `${subject} also has this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for that thread.`
-    : `${subject} also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.`;
-};
-
 /**
  * agent-device refuses a device another session holds, and a thread keeps its session after its
  * run ends. Releases the claims of threads that are no longer running and returns the rest, which
- * may still be using it. A walled agent neither releases nor sees another project's claims; it
- * learns only how many there are.
+ * may still be using it. A walled agent neither releases nor learns of another project's claims.
  */
 const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
   readonly threadId: ThreadId;
@@ -265,15 +243,13 @@ const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
   const devices = yield* DeviceService.DeviceService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const agent = yield* WalledAgent;
-  const named: Array<string> = [];
-  let unnamed = 0;
+  const holders: Array<string> = [];
   for (const claim of yield* devices.agentClaims(opened)) {
     // A claim the wall cannot place is treated as another project's.
     if (
       agent &&
       !(yield* agent.ownsThread(claim.threadId).pipe(Effect.orElseSucceed(() => false)))
     ) {
-      unnamed += 1;
       continue;
     }
     let holder: string | undefined;
@@ -303,9 +279,9 @@ const settleClaims = Effect.fn("handlers.settleClaims")(function* (opened: {
         ),
       );
     // No holder means the claim had already retired before the check.
-    if (!released && holder) named.push(holder);
+    if (!released && holder) holders.push(holder);
   }
-  return { named, unnamed };
+  return holders;
 });
 
 const toolError = (error: DeviceError | DeviceToolUnavailableError) => error;
@@ -393,7 +369,7 @@ const handlers = {
         hostId: session.hostId,
         deviceId: session.deviceId,
       };
-      const holders = holdersNotice(yield* settleClaims(opened));
+      const holders = yield* settleClaims(opened);
       const agent = yield* devices.agentTarget(opened);
       const hostKind = after.hosts.find((host) => host.id === device.hostId)?.kind;
       const targetArgs = [
@@ -414,7 +390,13 @@ const handlers = {
         device,
         agentDevice: { command, targetArgs, session: agent.session },
         quickStart: [
-          ...(holders === undefined ? [] : [holders]),
+          ...(holders.length > 0
+            ? [
+                holders.length === 1
+                  ? `Thread ${holders[0]} also has this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for that thread.`
+                  : `Threads ${holders.join(", ")} also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.`,
+              ]
+            : []),
           agentDeviceQuickStart(
             device,
             [],
