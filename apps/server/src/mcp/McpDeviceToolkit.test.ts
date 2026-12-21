@@ -537,67 +537,73 @@ describe("device targeting across hosts", () => {
     },
   );
 
-  it.effect("names and frees only its own project's threads for a walled agent", () => {
+  it.effect("tells a walled agent nothing about another project's threads on its device", () => {
     const projectA = ProjectId.make("project:device-a");
     const projectB = ProjectId.make("project:device-b");
     const ownIdle = ThreadId.make("thread-own-idle");
     const ownRunning = ThreadId.make("thread-own-running");
     const otherIdle = ThreadId.make("thread-other-idle");
     const otherRunning = ThreadId.make("thread-other-running");
-    const released: Array<string> = [];
-    return run(
-      [],
-      ({ call }) =>
-        Effect.gen(function* () {
-          const result = yield* call("device_open", { deviceId: "MAC-UDID" });
-          expect(result.isError).toBe(false);
-          // Another project's idle session stays: dropping it would act on that project's work.
-          expect(released).toEqual([ownIdle]);
-          const { quickStart } = result.structuredContent as { quickStart: string };
-          expect(quickStart.split("\n")[0]).toBe(
-            "Thread 'Own work' (thread-own-running) and 2 other threads also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.",
-          );
-          const shown = JSON.stringify(result);
-          for (const hidden of [otherIdle, otherRunning, "Other product"]) {
-            expect(shown).not.toContain(hidden);
-          }
-        }),
-      {
-        agentClaims: (opened) =>
-          Effect.succeed(
-            [ownIdle, ownRunning, otherIdle, otherRunning].map((holder) => ({
-              ...session(opened.hostId, opened.deviceId, "ios"),
-              threadId: holder,
-            })),
+    const openAlongside = (others: ReadonlyArray<ThreadId>) => {
+      const released: Array<string> = [];
+      return run(
+        [],
+        ({ call }) =>
+          call("device_open", { deviceId: "MAC-UDID" }).pipe(
+            Effect.map((result) => ({ result, released })),
           ),
-        releaseIdleClaim: (claim, idle) =>
-          idle.pipe(
-            Effect.tap((isIdle) =>
-              Effect.sync(() => {
-                if (isIdle) released.push(claim.threadId);
-              }),
+        {
+          agentClaims: (opened) =>
+            Effect.succeed(
+              [ownIdle, ownRunning, ...others].map((holder) => ({
+                ...session(opened.hostId, opened.deviceId, "ios"),
+                threadId: holder,
+              })),
             ),
-          ),
-      },
-      (id) =>
-        id === ownIdle || id === otherIdle
-          ? {
-              ...McpToolAccessTestkit.liveThreadShell(id, { activeRunId: null }),
-              status: "idle" as const,
-              title: id === ownIdle ? "Own idle" : "Other product idle",
-            }
-          : {
-              ...McpToolAccessTestkit.liveThreadShell(id),
-              title: id === ownRunning ? "Own work" : "Other product release",
-            },
-      McpToolAccessTestkit.layerWalled(projectA, {
-        [threadId]: projectA,
-        [ownIdle]: projectA,
-        [ownRunning]: projectA,
-        [otherIdle]: projectB,
-        [otherRunning]: projectB,
-      }).pipe(Layer.provide(Layer.mock(PullRequestService.PullRequestService)({})), Layer.orDie),
-    );
+          releaseIdleClaim: (claim, idle) =>
+            idle.pipe(
+              Effect.tap((isIdle) =>
+                Effect.sync(() => {
+                  if (isIdle) released.push(claim.threadId);
+                }),
+              ),
+            ),
+        },
+        (id) =>
+          id === ownIdle || id === otherIdle
+            ? {
+                ...McpToolAccessTestkit.liveThreadShell(id, { activeRunId: null }),
+                status: "idle" as const,
+                title: id === ownIdle ? "Own idle" : "Other product idle",
+              }
+            : {
+                ...McpToolAccessTestkit.liveThreadShell(id),
+                title: id === ownRunning ? "Own work" : "Other product release",
+              },
+        McpToolAccessTestkit.layerWalled(projectA, {
+          [threadId]: projectA,
+          [ownIdle]: projectA,
+          [ownRunning]: projectA,
+          [otherIdle]: projectB,
+          [otherRunning]: projectB,
+        }).pipe(Layer.provide(Layer.mock(PullRequestService.PullRequestService)({})), Layer.orDie),
+      );
+    };
+    return Effect.gen(function* () {
+      const alone = yield* openAlongside([]);
+      expect(alone.result.isError).toBe(false);
+      expect(alone.released).toEqual([ownIdle]);
+      const { quickStart } = alone.result.structuredContent as { quickStart: string };
+      expect(quickStart.split("\n")[0]).toBe(
+        "Thread 'Own work' (thread-own-running) also has this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for that thread.",
+      );
+      for (const others of [[otherIdle], [otherIdle, otherRunning]]) {
+        const shared = yield* openAlongside(others);
+        // Another project's idle session stays: dropping it would act on that project's work.
+        expect(shared.released).toEqual([ownIdle]);
+        expect(shared.result).toEqual(alone.result);
+      }
+    });
   });
 
   it.effect("binds the launcher to the id the device booted with", () => {
