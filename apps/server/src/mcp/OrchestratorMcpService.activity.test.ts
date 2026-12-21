@@ -25,6 +25,7 @@ import { expect, it } from "vite-plus/test";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -35,7 +36,8 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
-import { liveThreadShell } from "./McpToolAccess.testkit.ts";
+import { layerWalled, liveThreadShell, walledAgent } from "./McpToolAccess.testkit.ts";
+import { WalledAgent } from "./WalledAgent.ts";
 
 const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
@@ -1419,4 +1421,102 @@ it("requestSecret delivers a fields card as one file per field", async () => {
       fields,
     });
   }).pipe(Effect.provide(layer), Effect.runPromise);
+});
+
+it("readThread shows a walled agent its fork's history after the source thread is deleted", async () => {
+  const deletedSource = ThreadId.make("thread-mcp-orchestrator-deleted-source");
+  const sourceInB = ThreadId.make("thread-mcp-orchestrator-source-in-b");
+  let source = deletedSource;
+  const projection = {
+    thread: baseThread({
+      threadId: parentThreadId,
+      title: "Fork",
+      instanceId: parentInstanceId,
+      model: "gpt-5.4",
+    }),
+    runs: [makeRun({ id: activeRunId, ordinal: 1, status: "running" })],
+    visibleTurnItems: [],
+    providerTurns: [],
+    runtimeRequests: [],
+    messages: [],
+    contextTransfers: [],
+    subagents: [],
+    updatedAt: now,
+  } as unknown as OrchestrationV2ThreadProjection;
+  // A fork shows its source's history without copying it.
+  const inherited = () => ({
+    position: 0,
+    visibility: "visible",
+    sourceThreadId: source,
+    sourceItemId: TurnItemId.make("turn-item-mcp-inherited"),
+    item: {
+      type: "reasoning",
+      runId: activeRunId,
+      status: "completed",
+      title: null,
+      text: "Inherited reasoning",
+      updatedAt: now,
+    },
+  });
+  const layer = layerOrchestratorService.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getTimelinePage: () =>
+            Effect.succeed({
+              items: [
+                inherited(),
+              ] as unknown as OrchestrationV2ThreadProjection["visibleTurnItems"],
+              totalItems: 1,
+              hasMore: false,
+              hasEarlier: false,
+            }),
+          getThreadRecords: () => Effect.succeed(projection),
+          getProjectThreadRecords: () => Effect.succeed(projection),
+          getRunCount: () => Effect.succeed(projection.runs.length),
+          getThreadShell: () =>
+            Effect.succeed(projection.thread as unknown as OrchestrationV2ThreadShell),
+        } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([]),
+        } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+          list: () => Effect.succeed({ tasks: [] }),
+        } satisfies Partial<ScheduledTaskService.ScheduledTaskService["Service"]>),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([]),
+        } satisfies Partial<ProviderAdapterRegistry.ProviderAdapterRegistryV2["Service"]>),
+        NodeCrypto.layer,
+      ),
+    ),
+  );
+  const wall = layerWalled(
+    projectId,
+    {
+      [parentThreadId]: projectId,
+      [deletedSource]: projectId,
+      [sourceInB]: ProjectId.make("project-mcp-orchestrator-b"),
+    },
+    [deletedSource],
+  ).pipe(Layer.provide(Layer.mock(PullRequestService.PullRequestService)({})));
+
+  await Effect.gen(function* () {
+    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+    const agent = yield* walledAgent(makeScope());
+    const read = service
+      .readThread(makeScope(), { threadId: parentThreadId, view: "activity" })
+      .pipe(Effect.provideService(WalledAgent, agent));
+
+    const result = yield* read;
+    expect(result.items[0]).toMatchObject({ text: "Inherited reasoning" });
+
+    // History from another project's thread stays out of reach.
+    source = sourceInB;
+    const refused = yield* read.pipe(Effect.flip);
+    expect(refused.code).toBe("capability_denied");
+  }).pipe(Effect.provide(Layer.merge(layer, wall)), Effect.runPromise);
 });

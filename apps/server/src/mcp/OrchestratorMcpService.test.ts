@@ -69,13 +69,15 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { buildUnavailableProviderSnapshot } from "../provider/unavailableProviderSnapshot.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
-import { liveThreadShell } from "./McpToolAccess.testkit.ts";
+import { layerWalled, liveThreadShell, walledAgent } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
+import { WalledAgent } from "./WalledAgent.ts";
 import { resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -4499,5 +4501,155 @@ describe("OrchestratorMcpService thread stop", () => {
         assert.deepEqual(yield* interruptMessages(childThreadId), [stop.message]);
       }).pipe(Effect.provide(layerTest));
     }),
+  );
+});
+
+describe("OrchestratorMcpService for a walled agent", () => {
+  const projectA = ProjectId.make("project:walled-tasks-a");
+  const projectB = ProjectId.make("project:walled-tasks-b");
+  const parentThreadId = ThreadId.make("thread:walled-tasks-parent");
+  const deletedChild = ThreadId.make("thread:walled-tasks-deleted-child");
+  const liveChild = ThreadId.make("thread:walled-tasks-live-child");
+  const deletedGrandchild = ThreadId.make("thread:walled-tasks-deleted-grandchild");
+  const childInB = ThreadId.make("thread:walled-tasks-child-in-b");
+  const taskOfDeleted = NodeId.make("node:walled-tasks-deleted");
+  const taskOfLive = NodeId.make("node:walled-tasks-live");
+  const taskInB = NodeId.make("node:walled-tasks-in-b");
+  const task = (id: NodeId, threadId: ThreadId, childThreadId: ThreadId, title: string) => ({
+    id,
+    threadId,
+    origin: "app_owned",
+    childThreadId,
+    title,
+    driver: "codex",
+    model: "gpt-5.6-terra",
+    status: "running",
+    result: null,
+    completionDelivery: { state: "pending" },
+  });
+  const projection = (
+    threadId: ThreadId,
+    subagents: ReadonlyArray<unknown> = [],
+    runs: ReadonlyArray<unknown> = [],
+  ) =>
+    ({
+      thread: { id: threadId, runtimeMode: "full-access", interactionMode: "default" },
+      runs,
+      messages: [],
+      contextTransfers: [],
+      subagents,
+      providerThreads: [],
+      providerTurns: [],
+      runtimeRequests: [],
+      nodes: [],
+    }) as unknown as OrchestrationV2ThreadProjection;
+  const projections = new Map([
+    [
+      parentThreadId,
+      projection(parentThreadId, [
+        task(taskOfDeleted, parentThreadId, deletedChild, "Deleted child"),
+        task(taskOfLive, parentThreadId, liveChild, "Live child"),
+        // Delegated before the wall went up.
+        task(taskInB, parentThreadId, childInB, "Child in B"),
+      ]),
+    ],
+    [deletedChild, projection(deletedChild)],
+    [
+      liveChild,
+      projection(
+        liveChild,
+        [task(NodeId.make("node:walled-tasks-below"), liveChild, deletedGrandchild, "Below")],
+        [{ id: RunId.make("run:walled-tasks-live"), ordinal: 1, status: "running" }],
+      ),
+    ],
+    [deletedGrandchild, projection(deletedGrandchild)],
+    [childInB, projection(childInB)],
+  ]);
+  const deleted = [deletedChild, deletedGrandchild];
+  const scope: McpInvocationScope = {
+    environmentId: EnvironmentId.make("environment:walled-tasks"),
+    requestNamespace: "provider-session:walled-tasks",
+    thread: {
+      threadId: parentThreadId,
+      providerSessionId: "provider-session:walled-tasks",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+    },
+    client: undefined,
+    capabilities: new Set(["orchestration"]),
+    issuedAt: 1,
+  };
+  const layerDependencies = Layer.mergeAll(
+    NodeServices.layer,
+    NodeCrypto.layer,
+    Layer.mock(ThreadManagementService.ThreadManagementService)({
+      getThreadRecords: (threadId) => Effect.succeed(projections.get(threadId)!),
+      listAppOwnedChildThreadIds: (threadId) =>
+        Effect.succeed(
+          projections
+            .get(threadId)!
+            .subagents.flatMap((child) => (child.childThreadId ? [child.childThreadId] : [])),
+        ),
+      // A deleted thread has no shell, as in the projection store.
+      getThreadShell: (threadId) =>
+        Effect.succeed(deleted.includes(threadId) ? null : liveThreadShell(threadId)),
+      findAppOwnedTaskThreadId: () => Effect.succeed(null),
+      delegatedTaskResultPending: () => Effect.succeed(false),
+      dispatch: () => Effect.succeed({ storedEvents: [] } as never),
+      cancelDelegatedTask: ({ stopDescendants }) =>
+        stopDescendants(() => Effect.die("No remote descendants in this test")),
+      stopDelegatedTasks: () => Effect.void,
+    }),
+    ServerSettings.layerTest(),
+    Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+    Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+      list: () => Effect.succeed([]),
+    }),
+    Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+    Layer.mock(SecretRequests.SecretRequests)({}),
+    Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+    Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+  );
+  const wall = layerWalled(
+    projectA,
+    {
+      [parentThreadId]: projectA,
+      [deletedChild]: projectA,
+      [liveChild]: projectA,
+      [deletedGrandchild]: projectA,
+      [childInB]: projectB,
+    },
+    deleted,
+  ).pipe(Layer.provide(Layer.mock(PullRequestService.PullRequestService)({})));
+
+  it.effect(
+    "keeps checking and cancelling its own tasks after one of their threads is deleted",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const agent = yield* walledAgent(scope);
+        const asWalled = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          effect.pipe(Effect.provideService(WalledAgent, agent));
+
+        const status = yield* asWalled(service.taskStatus(scope, taskOfDeleted));
+        assert.equal(status.taskId, taskOfDeleted);
+        yield* asWalled(
+          service.cancelTask(scope, { taskId: taskOfLive, clientRequestId: "cancel-live" }),
+        );
+
+        const missing = yield* asWalled(
+          service.taskStatus(scope, NodeId.make("node:walled-tasks-typo")),
+        ).pipe(Effect.flip);
+        assert.equal(missing.code, "task_not_found");
+        assert.include(missing.message, "Deleted child");
+        assert.notInclude(missing.message, "Child in B");
+
+        // A task whose thread is in another project stays out of reach.
+        const refused = yield* asWalled(service.taskStatus(scope, taskInB)).pipe(Effect.flip);
+        assert.equal(refused.code, "capability_denied");
+      }).pipe(
+        Effect.provide(
+          Layer.merge(layerOrchestratorService.pipe(Layer.provide(layerDependencies)), wall),
+        ),
+      ),
   );
 });
