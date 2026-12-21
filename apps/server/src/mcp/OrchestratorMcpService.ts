@@ -1982,11 +1982,14 @@ const make = Effect.gen(function* () {
     taskId: NodeId,
   ): Effect.fn.Return<never, OrchestratorMcpFailure> {
     const agent = yield* WalledAgent;
-    if (agent) return yield* agent.refuse;
     const owner = yield* threadManagement
       .findAppOwnedTaskThreadId(taskId)
       .pipe(Effect.mapError(threadManagementFailure));
-    if (owner !== null && owner !== scope.thread.threadId) {
+    if (
+      owner !== null &&
+      owner !== scope.thread.threadId &&
+      (!agent || (yield* agent.ownsThread(owner)))
+    ) {
       return yield* failure(
         "task_not_found",
         `Delegated task ${taskId} belongs to thread ${owner}, not thread ${scope.thread.threadId}. ` +
@@ -1996,11 +1999,16 @@ const make = Effect.gen(function* () {
     const { subagents } = yield* loadThreadRecords(scope.thread.threadId, ["subagents"], {
       omitSettledSubagents: true,
     });
-    const open = subagents.filter(
-      (task) =>
-        task.origin === "app_owned" &&
-        (task.childThreadId !== null || task.remoteChild !== undefined),
-    );
+    const open = yield* Effect.filter(subagents, (task) => {
+      if (task.origin !== "app_owned") return Effect.succeed(false);
+      if (!agent) {
+        return Effect.succeed(task.childThreadId !== null || task.remoteChild !== undefined);
+      }
+      // A walled agent hears only of tasks it can check: local children in its own project.
+      return task.childThreadId === null || task.remoteChild !== undefined
+        ? Effect.succeed(false)
+        : agent.ownsThread(task.childThreadId);
+    });
     const listed = open
       .slice(0, MAX_LISTED_TASKS)
       .map((task) => (task.title ? `${task.id} (${task.title})` : task.id))

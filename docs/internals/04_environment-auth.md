@@ -61,9 +61,10 @@ model.
   the parameters, before each handler runs, so a walled project's agents cannot leave it through any
   tool. A tool missing from that table is treated as reaching every project. A tool that finds its
   work by URL, repository or retry key resolves it in its table entry with the lookup its handler
-  uses. The wall fails closed: a target it cannot place (an unknown or deleted id, or an
-  unresolved link or URL) is refused, and so is a caller whose thread or project is gone, since
-  deleting a project also clears its override. Each walled invocation carries the caller's project into both
+  uses. The wall fails closed: a target it cannot place (an unknown id, or an unresolved link or
+  URL) is refused, and so is a caller whose thread or project is gone, since deleting a project
+  also clears its override. A deleted thread keeps its projection record, so the wall places it
+  in the project it was in rather than refusing its own project's tasks and forks that name it. Each walled invocation carries the caller's project into both
   resolution and execution. Pull request tools and guides match the primary or a tracked checkout.
   Saved links pass the same ownership check before counts, stacks and pagination are built.
   Guide reads also check which project generated the text. Issue tools resolve URLs, repository

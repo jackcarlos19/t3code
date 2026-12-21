@@ -21,7 +21,6 @@ import { WalledAgent } from "./WalledAgent.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import type * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -150,19 +149,19 @@ export class McpWall extends Context.Service<
 
 const make = Effect.gen(function* () {
   const settingsService = yield* ServerSettingsService.ServerSettingsService;
-  const threads = yield* ThreadManagement.ThreadManagementService;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const eventSink = yield* EventSink.EventSinkV2;
   const pullRequests = yield* PullRequests.PullRequestService;
   const ids = yield* IdAllocator.IdAllocatorV2;
 
-  const shellOf = (threadId: ThreadId) =>
-    threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+  // A deleted thread keeps its record, so it stays in the project it was in.
+  const recordOf = (threadId: ThreadId) =>
+    projections.findThread(threadId).pipe(Effect.mapError(unavailable));
 
   /**
-   * The live threads an id can name, as the handler finds them: the id itself, or when it names
-   * no thread, the threads its handler would suggest for it, such as a link's.
+   * The threads an id can name, as the handler finds them: the id itself, deleted or not, or when
+   * it names no thread, the live threads its handler would suggest for it, such as a link's.
    */
   const placeThread = Effect.fn("McpWall.placeThread")(function* (
     threadId: ThreadId,
@@ -170,13 +169,17 @@ const make = Effect.gen(function* () {
   ) {
     const readable = readableDelegatedTaskId(threadId);
     for (const id of readable === null ? [threadId] : [threadId, readable]) {
-      const shell = yield* shellOf(id);
-      if (shell !== null) return { shells: shell.deletedAt === null ? [shell] : [], exact: true };
+      const thread = yield* recordOf(id);
+      if (thread !== null) return { threads: [thread], exact: true };
     }
-    const named = yield* Effect.forEach(candidateThreadIds(threadId, scope.environmentId), shellOf);
+    const named = yield* Effect.forEach(
+      candidateThreadIds(threadId, scope.environmentId),
+      recordOf,
+    );
     return {
-      shells: named.filter(
-        (shell): shell is NonNullable<typeof shell> => shell !== null && shell.deletedAt === null,
+      threads: named.filter(
+        (thread): thread is NonNullable<typeof thread> =>
+          thread !== null && thread.deletedAt === null,
       ),
       exact: false,
     };
@@ -266,7 +269,7 @@ const make = Effect.gen(function* () {
       return yield* new OrchestratorMcpFailure({ code: "capability_denied", message });
     });
 
-    const caller = yield* shellOf(callerThreadId);
+    const caller = yield* recordOf(callerThreadId);
     // Deleting a project also clears its wall, so a caller without a live project stays walled in.
     const project =
       caller === null || caller.deletedAt !== null
@@ -282,11 +285,7 @@ const make = Effect.gen(function* () {
     const ownsThread = (id: ThreadId) =>
       id === callerThreadId
         ? Effect.succeed(true)
-        : shellOf(id).pipe(
-            Effect.map(
-              (shell) => shell !== null && shell.deletedAt === null && shell.projectId === own,
-            ),
-          );
+        : recordOf(id).pipe(Effect.map((thread) => thread?.projectId === own));
     const agent: NonNullable<typeof WalledAgent.Service> = {
       environmentId: scope.environmentId,
       ownsThread,
@@ -310,12 +309,13 @@ const make = Effect.gen(function* () {
     let toHub = false;
     for (const threadId of [...named.threads, ...(extra.threads ?? [])]) {
       if (threadId === callerThreadId) continue;
-      const { shells, exact } = yield* placeThread(threadId, scope);
-      if (shells.length === 0) return yield* refuse("unknown");
-      for (const target of shells) {
+      const placed = yield* placeThread(threadId, scope);
+      if (placed.threads.length === 0) return yield* refuse("unknown");
+      for (const target of placed.threads) {
         if (target.projectId === own) continue;
         const hub = target.projectId === hubProjectId;
-        if (hub && exact && reach === "message") {
+        if (hub && placed.exact && reach === "message") {
+          if (target.deletedAt !== null) return yield* refuse("unknown");
           toHub = true;
           continue;
         }
